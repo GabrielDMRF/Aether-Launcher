@@ -22,8 +22,6 @@ jobs:
             args: ""
           - platform: ubuntu-22.04
             args: ""
-          - platform: macos-latest
-            args: "--target aarch64-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -84,18 +82,28 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            const required = ["windows-x86_64-nsis", "linux-x86_64", "darwin-aarch64-app"];
+            const required = ["windows-x86_64-nsis", "linux-x86_64"];
             const missing = required.filter((platform) => !manifest.platforms?.[platform]?.url || !manifest.platforms[platform].signature);
             if (missing.length) throw new Error(`Missing signed updater platforms: ${missing.join(", ")}`);
             console.log(`Verified updater platforms: ${required.join(", ")}`);
           ' "$RUNNER_TEMP/updater-manifest/latest.json"
           gh release edit "$TAG" --draft=false --repo "$REPOSITORY"
 
-  publish-macos-intel:
+  publish-macos:
     needs: verify-updater-manifest
     runs-on: macos-latest
     continue-on-error: true
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - architecture: Apple Silicon
+            target: aarch64-apple-darwin
+          - architecture: Intel
+            target: x86_64-apple-darwin
+    name: publish-macos (${{ matrix.architecture }})
     steps:
       - uses: actions/checkout@v4
 
@@ -105,7 +113,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Verify release versions
         run: |
@@ -116,7 +124,7 @@ jobs:
         run: |
           node -e "const fs=require('node:fs'); const match=fs.readFileSync('.env.example','utf8').match(/^VITE_MICROSOFT_CLIENT_ID=(.+)$/m); if(!match) throw new Error('VITE_MICROSOFT_CLIENT_ID is missing from .env.example'); fs.appendFileSync(process.env.GITHUB_ENV, 'VITE_MICROSOFT_CLIENT_ID='+match[1]+'\n');"
 
-      - name: Build and publish Intel macOS bundle
+      - name: Build and publish macOS bundle
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -129,7 +137,7 @@ jobs:
           generateReleaseNotes: true
           releaseDraft: false
           prerelease: ${{ startsWith(github.ref_name, 'beta-') }}
-          args: "--target x86_64-apple-darwin"
+          args: "--target ${{ matrix.target }}"
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
 
