@@ -1,6 +1,12 @@
 name: Publish optional macOS builds
 
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to add macOS builds to
+        required: true
+        type: string
   workflow_run:
     workflows: ["Publish launcher"]
     types: [completed]
@@ -10,7 +16,7 @@ permissions:
 
 jobs:
   publish-macos:
-    if: ${{ github.event.workflow_run.conclusion == 'success' && (startsWith(github.event.workflow_run.head_branch, 'v') || startsWith(github.event.workflow_run.head_branch, 'beta-v') || startsWith(github.event.workflow_run.head_branch, 'critical-v')) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && (startsWith(github.event.workflow_run.head_branch, 'v') || startsWith(github.event.workflow_run.head_branch, 'beta-v') || startsWith(github.event.workflow_run.head_branch, 'critical-v'))) }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -24,9 +30,30 @@ jobs:
             target: x86_64-apple-darwin
     name: publish-macos (${{ matrix.architecture }})
     steps:
+      - name: Resolve published release tag
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag="$(gh api "repos/$REPOSITORY/releases?per_page=100" --jq '.[] | select(.target_commitish == env.RELEASE_SHA and .draft == false) | .tag_name' | head -n 1)"
+          fi
+          if [ -z "$tag" ]; then
+            echo "Could not find a published release for workflow commit $RELEASE_SHA" >&2
+            exit 1
+          fi
+          gh release view "$tag" --repo "$REPOSITORY" >/dev/null
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_branch }}
+          ref: ${{ steps.release.outputs.tag }}
 
       - uses: actions/setup-node@v4
         with:
@@ -38,7 +65,7 @@ jobs:
 
       - name: Verify release versions
         env:
-          GITHUB_REF_NAME: ${{ github.event.workflow_run.head_branch }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           npm ci
           node scripts/verify-release-version.mjs
@@ -54,10 +81,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.event.workflow_run.head_branch }}
-          releaseName: Aether Launcher ${{ github.event.workflow_run.head_branch }}
+          tagName: ${{ steps.release.outputs.tag }}
+          releaseName: Aether Launcher ${{ steps.release.outputs.tag }}
           releaseDraft: false
-          prerelease: ${{ startsWith(github.event.workflow_run.head_branch, 'beta-') }}
+          prerelease: ${{ startsWith(steps.release.outputs.tag, 'beta-') }}
           args: "--target ${{ matrix.target }}"
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
