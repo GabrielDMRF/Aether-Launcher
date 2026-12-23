@@ -53,6 +53,24 @@ pub async fn version_is_installed(
     if metadata.id != version_id {
         return Err("La instalación local corresponde a otra versión.".into());
     }
+    let natives_dir = super::installer::native_library_directory(&metadata, &version_dir)?;
+    let mut native_entries = match tokio::fs::read_dir(&natives_dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "No se pudo comprobar las bibliotecas nativas instaladas: {error}"
+            ))
+        }
+    };
+    if native_entries
+        .next_entry()
+        .await
+        .map_err(|error| format!("No se pudieron comprobar las bibliotecas nativas: {error}"))?
+        .is_none()
+    {
+        return Ok(false);
+    }
     let game_dir = version_dir
         .ancestors()
         .nth(2)
@@ -438,7 +456,7 @@ fn version_directory_from_game_dir(game_dir: &Path, version_id: &str) -> PathBuf
     game_dir.join("versions").join(version_id)
 }
 
-fn collect_arguments(arguments: &[LaunchArgument]) -> Vec<String> {
+pub(super) fn collect_arguments(arguments: &[LaunchArgument]) -> Vec<String> {
     let mut values = Vec::new();
     for argument in arguments {
         match argument {

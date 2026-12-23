@@ -231,7 +231,7 @@ pub async fn install_vanilla(
     }
 
     download_many(app, version_id, downloads).await?;
-    let natives_dir = version_dir.join("natives");
+    let natives_dir = native_library_directory(&metadata, &version_dir)?;
     match fs::remove_dir_all(&natives_dir).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -358,7 +358,7 @@ pub(super) async fn install_version_libraries(
         }
     }
     download_many(app, version_id, downloads).await?;
-    let natives_dir = version_dir.join("natives");
+    let natives_dir = native_library_directory(metadata, version_dir)?;
     match fs::remove_dir_all(&natives_dir).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -385,6 +385,34 @@ pub(super) fn is_native_artifact_path(path: &str) -> bool {
         .file_name()
         .and_then(|name| name.to_str())
         .map_or(false, |name| name.contains("-natives-"))
+}
+
+pub(super) fn native_library_directory(
+    metadata: &super::manifest::VersionMetadata,
+    version_dir: &Path,
+) -> Result<PathBuf, String> {
+    let natives_dir = version_dir.join("natives");
+    let Some(arguments) = metadata.arguments.as_ref() else {
+        return Ok(natives_dir);
+    };
+    let mut jvm_arguments = super::launch::collect_arguments(&arguments.default_user_jvm);
+    jvm_arguments.extend(super::launch::collect_arguments(&arguments.jvm));
+    let library_path = jvm_arguments
+        .iter()
+        .filter_map(|argument| {
+            argument
+                .strip_prefix("-Djava.library.path=${natives_directory}")
+                .map(str::to_owned)
+        })
+        .last();
+    let Some(suffix) = library_path else {
+        return Ok(natives_dir);
+    };
+    let suffix = suffix.trim_start_matches(&['/', '\\'][..]);
+    if suffix.is_empty() {
+        return Ok(natives_dir);
+    }
+    Ok(natives_dir.join(super::downloads::safe_relative_path(suffix)?))
 }
 
 pub(super) fn native_artifact_should_use(
@@ -507,7 +535,10 @@ fn extract_native_archive(
         if relative_text.starts_with("META-INF/") || relative_text == "META-INF" {
             continue;
         }
-        let output = output_dir.join(relative);
+        let filename = relative
+            .file_name()
+            .ok_or_else(|| "El paquete nativo contiene un archivo sin nombre.".to_owned())?;
+        let output = output_dir.join(filename);
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("No se pudo extraer un directorio nativo: {error}"))?;
@@ -524,7 +555,23 @@ fn extract_native_archive(
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_sha1, validate_version_id};
+    use super::{
+        extract_native_archive, native_library_directory, validate_sha1, validate_version_id,
+    };
+    use std::{
+        fs,
+        io::Write,
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn temporary_directory() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("aether-native-test-{}-{nonce}", std::process::id()))
+    }
 
     #[test]
     fn validates_version_ids_before_using_them_as_paths() {
@@ -537,5 +584,56 @@ mod tests {
     fn validates_asset_hash_length_and_alphabet() {
         assert!(validate_sha1("a9993e364706816aba3e25717850c26c9cd0d89d").is_ok());
         assert!(validate_sha1("not-a-hash").is_err());
+    }
+
+    #[test]
+    fn uses_mojangs_configured_java_library_path_for_natives() {
+        let metadata: super::super::manifest::VersionMetadata =
+            serde_json::from_value(serde_json::json!({
+                "id": "26.4.1",
+                "mainClass": "net.minecraft.client.main.Main",
+                "assetIndex": {"id": "26.4", "url": "https://example.invalid/index.json"},
+                "downloads": {},
+                "libraries": [],
+                "arguments": {
+                    "game": [],
+                    "jvm": [
+                        "-Djava.library.path=${natives_directory}/java"
+                    ]
+                }
+            }))
+            .unwrap();
+
+        assert_eq!(
+            native_library_directory(&metadata, Path::new("versions/fabric-test")).unwrap(),
+            Path::new("versions/fabric-test/natives/java")
+        );
+    }
+
+    #[test]
+    fn flattens_native_library_files_into_the_java_search_directory() {
+        let root = temporary_directory();
+        let archive_path = root.join("lwjgl-natives.jar");
+        let output_dir = root.join("natives/java");
+        fs::create_dir_all(&output_dir).unwrap();
+        let archive_file = fs::File::create(&archive_path).unwrap();
+        let mut archive = zip::ZipWriter::new(archive_file);
+        archive
+            .start_file(
+                "windows/x64/org/lwjgl/lwjgl.dll",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        archive.write_all(b"native library").unwrap();
+        archive.finish().unwrap();
+
+        extract_native_archive(&archive_path, &output_dir, &[]).unwrap();
+
+        assert_eq!(
+            fs::read(output_dir.join("lwjgl.dll")).unwrap(),
+            b"native library"
+        );
+        assert!(!output_dir.join("windows").exists());
+        fs::remove_dir_all(root).unwrap();
     }
 }
