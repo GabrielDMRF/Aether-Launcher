@@ -106,7 +106,7 @@ button:active:not(:disabled) { transform: scale(.97); }
 .sidebar.is-collapsed .sidebar-version { margin-top: 0; max-height: 0; opacity: 0; overflow: hidden; }
 .sidebar.is-collapsed .nav-item { gap: 0; justify-content: center; padding: 0; }
 .sidebar.is-collapsed .sidebar-account { gap: 0; justify-content: center; padding-left: 0; padding-right: 0; }
-.sidebar.is-collapsed .sidebar-notifications { justify-content: center; padding-left: 0; padding-right: 0; }
+.sidebar.is-collapsed .sidebar-notifications { gap: 0; justify-content: center; padding-left: 0; padding-right: 0; }
 .sidebar.is-collapsed .sidebar-notifications > span { max-width: 0; opacity: 0; }
 .sidebar.is-collapsed .sidebar-notifications > small { height: 7px; min-width: 7px; overflow: hidden; padding: 0; position: absolute; right: 12px; top: 7px; width: 7px; }
 .sidebar.is-collapsed .nav-item svg { flex: 0 0 auto; transition: transform var(--motion-fast) ease; }
@@ -985,7 +985,7 @@ kbd { background: var(--color-surface-3); border: 1px solid var(--color-border-s
 @media (max-width: 700px) {
   .notifications-toolbar { align-items: flex-start; flex-direction: column; gap: 16px; }
   .notifications-toolbar-actions { align-items: center; width: 100%; }
-  .notifications-toolbar-actions .quiet-button { margin-left: auto; }
+  .notifications-toolbar-actions .notifications-check-button { margin-left: auto; }
   .launcher-update-card { grid-template-columns: 1fr; }
   .launcher-update-heading h2 { font-size: 16px; }
   .release-history-heading { align-items: flex-start; flex-direction: column; }
@@ -1076,7 +1076,6 @@ kbd { background: var(--color-surface-3); border: 1px solid var(--color-border-s
 .instance-loader-chip.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
 .instance-loader-chip:disabled { cursor: not-allowed; opacity: .45; }
 .instance-loader-chip small { color: var(--accent); font: 9px var(--font-sans); }
-.loader-availability-note { color: var(--color-text-muted); font: 8px/1.4 var(--font-sans); }
 .instance-loader-version .instance-field { font-size: 9px; }
 .instance-loader-error { align-items: center; display: flex; gap: 10px; }
 .instance-cover-field { gap: 7px; }

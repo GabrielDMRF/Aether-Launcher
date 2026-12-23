@@ -41,6 +41,8 @@ import {
   Trash2,
   Upload,
   UserRound,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 
@@ -416,6 +418,51 @@ function CapeTexturePreview({ url, name }: { url: string; name: string }) {
   );
 }
 
+function playNotificationChime() {
+  let context: AudioContext;
+  try {
+    context = new window.AudioContext();
+  } catch (reason) {
+    console.warn("No se pudo iniciar el sonido de notificación.", reason);
+    return;
+  }
+
+  const play = () => {
+    const start = context.currentTime;
+    [
+      { frequency: 880, offset: 0, duration: 0.12 },
+      { frequency: 1174.66, offset: 0.1, duration: 0.2 },
+    ].forEach(({ frequency, offset, duration }) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const noteStart = start + offset;
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(frequency, noteStart);
+      gain.gain.setValueAtTime(0.0001, noteStart);
+      gain.gain.exponentialRampToValueAtTime(0.045, noteStart + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + duration);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(noteStart);
+      oscillator.stop(noteStart + duration + 0.02);
+    });
+    window.setTimeout(() => {
+      void context.close().catch((reason: unknown) => {
+        console.warn("No se pudo cerrar el sonido de notificación.", reason);
+      });
+    }, 500);
+  };
+
+  if (context.state === "suspended") {
+    void context.resume().then(play).catch((reason: unknown) => {
+      console.warn("El navegador bloqueó el sonido de notificación.", reason);
+      void context.close().catch(() => undefined);
+    });
+  } else {
+    play();
+  }
+}
+
 function App() {
   const prefersReducedMotion = useReducedMotion();
   const [account, setAccount] = useState<Account | null>(null);
@@ -448,6 +495,9 @@ function App() {
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel>(() =>
     window.localStorage.getItem("aether.update-channel") === "beta" ? "beta" : "stable",
   );
+  const [notificationSoundEnabled, setNotificationSoundEnabled] = useState(() =>
+    window.localStorage.getItem("aether.notification-sound") !== "false",
+  );
   const [launcherReleases, setLauncherReleases] = useState<LauncherRelease[]>([]);
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdate | null>(null);
   const [updateChecking, setUpdateChecking] = useState(true);
@@ -463,6 +513,8 @@ function App() {
     }
   });
   const launcherUpdateRequestRef = useRef(0);
+  const knownReleaseTagsRef = useRef<{ channel: UpdateChannel; tags: Set<string> } | null>(null);
+  const notificationSoundEnabledRef = useRef(notificationSoundEnabled);
   const [navigationIndex, setNavigationIndex] = useState(0);
   const navigationHistoryRef = useRef<ActiveView[]>(["play"]);
   const [instancePickerOpen, setInstancePickerOpen] = useState(false);
@@ -520,9 +572,9 @@ function App() {
     setActiveView(nextView);
   }
 
-  async function refreshLauncherUpdates(channel: UpdateChannel) {
+  async function refreshLauncherUpdates(channel: UpdateChannel, background = false) {
     const requestId = ++launcherUpdateRequestRef.current;
-    setUpdateChecking(true);
+    if (!background) setUpdateChecking(true);
     setUpdateError(null);
     const [releasesResult, updateResult] = await Promise.allSettled([
       invoke<LauncherRelease[]>("list_launcher_releases", { channel }),
@@ -531,15 +583,28 @@ function App() {
     if (requestId !== launcherUpdateRequestRef.current) return;
 
     const errors: string[] = [];
-    if (releasesResult.status === "fulfilled") setLauncherReleases(releasesResult.value);
-    else errors.push(`Historial: ${errorMessage(releasesResult.reason)}`);
+    if (releasesResult.status === "fulfilled") {
+      const releases = releasesResult.value;
+      const known = knownReleaseTagsRef.current;
+      if (known?.channel === channel) {
+        const newReleaseDetected = releases.some((release) => !known.tags.has(release.tagName));
+        if (newReleaseDetected && notificationSoundEnabledRef.current) playNotificationChime();
+        releases.forEach((release) => known.tags.add(release.tagName));
+      } else {
+        knownReleaseTagsRef.current = {
+          channel,
+          tags: new Set(releases.map((release) => release.tagName)),
+        };
+      }
+      setLauncherReleases(releases);
+    } else errors.push(`Historial: ${errorMessage(releasesResult.reason)}`);
     if (updateResult.status === "fulfilled") setLauncherUpdate(updateResult.value);
     else {
       setLauncherUpdate(null);
       errors.push(`Actualización: ${errorMessage(updateResult.reason)}`);
     }
     setUpdateError(errors.length ? errors.join(" ") : null);
-    setUpdateChecking(false);
+    if (!background) setUpdateChecking(false);
   }
 
   async function installLauncherUpdate() {
@@ -573,7 +638,16 @@ function App() {
   useEffect(() => {
     window.localStorage.setItem("aether.update-channel", updateChannel);
     void refreshLauncherUpdates(updateChannel);
+    const pollId = window.setInterval(() => {
+      void refreshLauncherUpdates(updateChannel, true);
+    }, 2 * 60 * 1000);
+    return () => window.clearInterval(pollId);
   }, [updateChannel]);
+
+  useEffect(() => {
+    notificationSoundEnabledRef.current = notificationSoundEnabled;
+    window.localStorage.setItem("aether.notification-sound", String(notificationSoundEnabled));
+  }, [notificationSoundEnabled]);
 
   useEffect(() => {
     if (activeView === "notifications") markNotificationsAsRead();
@@ -1670,6 +1744,8 @@ function App() {
             <NotificationsView
               channel={updateChannel}
               onChannelChange={setUpdateChannel}
+              soundEnabled={notificationSoundEnabled}
+              onSoundChange={setNotificationSoundEnabled}
               releases={launcherReleases}
               update={launcherUpdate}
               progress={updateProgress}
@@ -1831,6 +1907,8 @@ function NewsView() {
 function NotificationsView({
   channel,
   onChannelChange,
+  soundEnabled,
+  onSoundChange,
   releases,
   update,
   progress,
@@ -1842,6 +1920,8 @@ function NotificationsView({
 }: {
   channel: UpdateChannel;
   onChannelChange: (channel: UpdateChannel) => void;
+  soundEnabled: boolean;
+  onSoundChange: (enabled: boolean) => void;
   releases: LauncherRelease[];
   update: LauncherUpdate | null;
   progress: LauncherUpdateProgress | null;
@@ -1862,6 +1942,17 @@ function NotificationsView({
           <p>Actualizaciones del launcher, canales y notas de versión.</p>
         </div>
         <div className="notifications-toolbar-actions">
+          <button
+            className="quiet-button notifications-sound-toggle"
+            type="button"
+            aria-label="Sonido de notificaciones"
+            aria-pressed={soundEnabled}
+            title={soundEnabled ? "Desactivar sonido" : "Activar sonido"}
+            onClick={() => onSoundChange(!soundEnabled)}
+          >
+            {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            {soundEnabled ? "Sonido" : "Silencio"}
+          </button>
           <label className="update-channel-picker">
             <span>Canal</span>
             <select
@@ -1875,7 +1966,7 @@ function NotificationsView({
               <option value="beta">Beta</option>
             </select>
           </label>
-          <button className="quiet-button" type="button" onClick={onCheck} disabled={checking || installing}>
+          <button className="quiet-button notifications-check-button" type="button" onClick={onCheck} disabled={checking || installing}>
             {checking ? <span className="spinner" /> : <RefreshCw size={15} />} Comprobar
           </button>
         </div>
@@ -4541,7 +4632,6 @@ function InstancesView({
     neoforge: { state: "checking" },
     quilt: { state: "checking" },
   });
-  const [loaderAvailabilityRequest, setLoaderAvailabilityRequest] = useState(0);
   const [loaderVersions, setLoaderVersions] = useState<LoaderVersion[]>([]);
   const [loaderVersionsLoading, setLoaderVersionsLoading] = useState(false);
   const [loaderVersionsError, setLoaderVersionsError] = useState<string | null>(null);
@@ -4631,7 +4721,7 @@ function InstancesView({
       });
     });
     return () => { active = false; };
-  }, [form?.mode, form?.versionId, loaderAvailabilityRequest]);
+  }, [form?.mode, form?.versionId]);
 
   useEffect(() => {
     if (form?.mode !== "create" || !form.loader || form.loader === "vanilla") return;
@@ -5045,23 +5135,6 @@ function InstancesView({
                         );
                       })}
                     </div>
-                    {instanceLoaderChoices.map((choice) => {
-                      if (choice.id === "vanilla") return null;
-                      const availability = loaderAvailability[choice.id];
-                      return availability.state === "unavailable" || availability.state === "error"
-                        ? <span className="loader-availability-note" key={choice.id} title={availability.reason}>
-                          {choice.name}: {availability.state === "error" ? "No se pudo comprobar. Reintenta." : availability.reason}
-                        </span>
-                        : null;
-                    })}
-                    {Object.values(loaderAvailability).some((availability) => availability.state === "checking") && (
-                      <span className="loader-availability-note">Comprobando la compatibilidad de los loaders…</span>
-                    )}
-                    {Object.values(loaderAvailability).some((availability) => availability.state === "error") && (
-                      <button className="text-button" type="button" onClick={() => setLoaderAvailabilityRequest((request) => request + 1)}>
-                        Reintentar comprobación
-                      </button>
-                    )}
                     {opensCatalog && form.loader === "vanilla" && (
                       <span className="field-error">Elige Fabric, Forge, NeoForge o Quilt para abrir un catálogo compatible.</span>
                     )}
