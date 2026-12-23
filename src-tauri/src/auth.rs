@@ -291,10 +291,11 @@ async fn upload_skin_image(
     let status = response.status();
     if !status.is_success() {
         let body = response.text().await.map_err(network_error)?;
-        return Err(format!(
-            "Minecraft Services rechazó la skin ({}): {}",
-            status.as_u16(),
-            safe_message(&body)
+        return Err(service_error_message(
+            "Minecraft Services",
+            "cambiar la skin",
+            status,
+            &body,
         ));
     }
 
@@ -398,10 +399,11 @@ pub async fn set_active_cape(
     let status = response.status();
     if !status.is_success() {
         let body = response.text().await.map_err(network_error)?;
-        return Err(format!(
-            "Minecraft Services rechazó el cambio de capa ({}): {}",
-            status.as_u16(),
-            safe_message(&body)
+        return Err(service_error_message(
+            "Minecraft Services",
+            "cambiar la capa",
+            status,
+            &body,
         ));
     }
 
@@ -663,10 +665,11 @@ async fn async_response<T: for<'de> Deserialize<'de>>(
     let status = response.status();
     if !status.is_success() {
         let message = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "{service} rechazó la solicitud ({}): {}",
-            status.as_u16(),
-            safe_message(&message)
+        return Err(service_error_message(
+            service,
+            "completar la solicitud",
+            status,
+            &message,
         ));
     }
     response
@@ -686,6 +689,25 @@ fn safe_message(body: &str) -> String {
                 .map(str::to_owned)
         })
         .unwrap_or_else(|| "Comprueba la conexión y la configuración de la aplicación.".to_owned())
+}
+
+fn service_error_message(
+    service: &str,
+    operation: &str,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> String {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return format!(
+            "{service} limitó temporalmente las solicitudes para {operation} (HTTP 429). Espera un poco antes de volver a intentarlo y evita repetir la acción."
+        );
+    }
+
+    format!(
+        "{service} rechazó la solicitud ({}) para {operation}: {}",
+        status.as_u16(),
+        safe_message(body)
+    )
 }
 
 async fn create_callback_listener() -> Result<(TcpListener, String), String> {
@@ -818,7 +840,10 @@ fn internal_error(error: impl std::fmt::Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{pkce_challenge, profile_account, validate_skin_png, MinecraftProfile};
+    use super::{
+        pkce_challenge, profile_account, service_error_message, validate_skin_png,
+        MinecraftProfile,
+    };
 
     fn png_header(width: u32, height: u32) -> Vec<u8> {
         let mut image = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
@@ -888,5 +913,19 @@ mod tests {
         assert!(validate_skin_png(&png_header(64, 64)).is_ok());
         assert!(validate_skin_png(&png_header(64, 32)).is_ok());
         assert!(validate_skin_png(&png_header(128, 128)).is_err());
+    }
+
+    #[test]
+    fn rate_limit_errors_explain_that_the_service_is_temporarily_throttling_requests() {
+        let message = service_error_message(
+            "Minecraft Services",
+            "cambiar la skin",
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            "",
+        );
+
+        assert!(message.contains("HTTP 429"));
+        assert!(message.contains("Espera un poco"));
+        assert!(!message.contains("Comprueba la conexión"));
     }
 }

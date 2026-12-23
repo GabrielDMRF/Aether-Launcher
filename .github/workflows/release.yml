@@ -47,6 +47,10 @@ jobs:
           npm ci
           node scripts/verify-release-version.mjs
 
+      - name: Load public Microsoft OAuth client ID
+        run: |
+          node -e "const fs=require('node:fs'); const match=fs.readFileSync('.env.example','utf8').match(/^VITE_MICROSOFT_CLIENT_ID=(.+)$/m); if(!match) throw new Error('VITE_MICROSOFT_CLIENT_ID is missing from .env.example'); fs.appendFileSync(process.env.GITHUB_ENV, 'VITE_MICROSOFT_CLIENT_ID='+match[1]+'\n');"
+
       - name: Build and publish signed bundles
         uses: tauri-apps/tauri-action@v1
         env:
