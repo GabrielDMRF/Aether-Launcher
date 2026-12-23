@@ -89,15 +89,6 @@ async fn import_skin_from_username(
 }
 
 #[tauri::command]
-async fn import_skin_from_url(
-    app: AppHandle,
-    name: String,
-    url: String,
-) -> Result<skin_library::SkinLibraryEntry, String> {
-    skin_library::import_from_url(&app, &name, &url).await
-}
-
-#[tauri::command]
 fn rename_skin_in_library(app: AppHandle, skin_id: String, name: String) -> Result<(), String> {
     skin_library::rename(&app, &skin_id, &name)
 }
@@ -469,7 +460,6 @@ pub fn run() {
             list_skin_library,
             save_skin_to_library,
             import_skin_from_username,
-            import_skin_from_url,
             rename_skin_in_library,
             delete_skin_from_library,
             mark_skin_active,

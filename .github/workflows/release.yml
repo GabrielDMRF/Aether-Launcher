@@ -14,6 +14,8 @@ jobs:
   publish:
     strategy:
       fail-fast: false
+      # tauri-action merges latest.json across platforms; serialize uploads to avoid races.
+      max-parallel: 1
       matrix:
         include:
           - platform: windows-latest
@@ -62,16 +64,38 @@ jobs:
           releaseName: Aether Launcher ${{ github.ref_name }}
           releaseBody: ${{ startsWith(github.ref_name, 'critical-v') && '[CRITICAL] Actualización crítica obligatoria.' || 'Consulta las notas de versión y descarga el instalador correspondiente a tu sistema.' }}
           generateReleaseNotes: true
-          releaseDraft: false
+          releaseDraft: true
           prerelease: ${{ startsWith(github.ref_name, 'beta-') }}
           args: ${{ matrix.args }}
           uploadUpdaterJson: true
           uploadUpdaterSignatures: true
           updaterJsonPreferNsis: true
 
+  verify-updater-manifest:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all desktop platforms are in the updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/updater-manifest"
+          gh release download "$TAG" --repo "$REPOSITORY" --pattern latest.json --dir "$RUNNER_TEMP/updater-manifest"
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const required = ["windows-x86_64-nsis", "linux-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"];
+            const missing = required.filter((platform) => !manifest.platforms?.[platform]?.url || !manifest.platforms[platform].signature);
+            if (missing.length) throw new Error(`Missing signed updater platforms: ${missing.join(", ")}`);
+            console.log(`Verified updater platforms: ${required.join(", ")}`);
+          ' "$RUNNER_TEMP/updater-manifest/latest.json"
+          gh release edit "$TAG" --draft=false --repo "$REPOSITORY"
+
   publish-beta-channel:
     if: startsWith(github.ref_name, 'beta-')
-    needs: publish
+    needs: verify-updater-manifest
     runs-on: ubuntu-latest
     steps:
       - name: Point beta channel to this release

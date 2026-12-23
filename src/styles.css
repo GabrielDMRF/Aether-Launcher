@@ -501,16 +501,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .profile-skin-model strong { color: #e3e6ed; font-size: 9px; }
 .profile-skin-model small { color: #7e8592; font-size: 8px; }
 .profile-skin-model > svg { color: var(--accent); }
-.skin-model-silhouette { align-items: center; display: flex; height: 31px; justify-content: center; position: relative; width: 28px; }
-.skin-model-silhouette::before { background: #a6adba; border-radius: 2px; content: ""; height: 9px; left: 9px; position: absolute; top: 0; width: 10px; }
-.skin-model-silhouette::after { background: #777f8d; border-radius: 1px; content: ""; height: 10px; left: 10px; position: absolute; top: 10px; width: 8px; }
-.skin-model-silhouette > i { background: #777f8d; border-radius: 1px; height: 10px; position: absolute; top: 10px; width: 4px; }
-.skin-model-silhouette > i:nth-child(1) { left: 4px; }
-.skin-model-silhouette > i:nth-child(2) { right: 4px; }
-.skin-model-silhouette > i:nth-child(3) { height: 10px; left: 8px; top: 20px; }
-.skin-model-silhouette > i:nth-child(4) { height: 10px; right: 8px; top: 20px; }
-.skin-model-silhouette.classic > i:first-child, .skin-model-silhouette.classic > i:nth-child(2) { width: 5px; }
-.skin-model-silhouette.slim > i:first-child, .skin-model-silhouette.slim > i:nth-child(2) { width: 3px; }
+.skin-model-icon { flex: 0 0 30px; height: 60px; width: 30px; }
 .profile-skin-library, .profile-skin-import { background: #0d1016; border: 1px solid #ffffff10; border-radius: 9px; padding: 14px; }
 .profile-skin-library-heading { align-items: center; display: flex; gap: 10px; justify-content: space-between; }
 .profile-skin-library-heading h4 { color: #e1e4eb; font-size: 11px; margin: 0 0 4px; }
@@ -555,7 +546,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .profile-skin-import { display: grid; gap: 12px; }
 .profile-skin-name-field { color: #9ca3b0; display: grid; font-size: 9px; gap: 6px; }
 .profile-skin-name-field > span small { color: #6f7683; }
-.profile-skin-import-grid { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.profile-skin-import-grid { display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .profile-skin-import-option { align-content: space-between; background: #11151d; border: 1px solid #ffffff0e; border-radius: 7px; display: grid; gap: 10px; min-width: 0; padding: 10px; }
 .profile-skin-import-option > div:first-child, .profile-skin-import-option > label { display: grid; gap: 5px; }
 .profile-skin-import-option strong { color: #d7dbe3; font-size: 9px; }
@@ -1522,7 +1513,7 @@ summary:focus-visible,
 .profile-preview-column .profile-skin-model-picker > div:first-child span { font-size: 8px; }
 .profile-preview-column .profile-skin-model-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .profile-preview-column .profile-skin-model { gap: 6px; min-height: 44px; min-width: 0; padding: 5px; }
-.profile-preview-column .skin-model-silhouette { flex: 0 0 24px; transform: scale(.8); }
+.profile-preview-column .skin-model-icon { flex: 0 0 24px; height: 48px; width: 24px; }
 .profile-preview-column .profile-skin-model > span:nth-child(2) { gap: 2px; }
 .profile-preview-column .profile-skin-model strong { font-size: 8px; }
 .profile-preview-column .profile-skin-model small { font-size: 7px; }

@@ -6,6 +6,7 @@ import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-
 import packageJson from "../../package.json";
 import { ArtemisPet } from "./ArtemisPet";
 import { SkinHead } from "./SkinHead";
+import { SkinModelIcon } from "./SkinModelIcon";
 import {
   ArrowUpRight,
   Bell,
@@ -2863,8 +2864,7 @@ function ProfileView({
   const [skinModel, setSkinModel] = useState<"classic" | "slim">("classic");
   const [skinName, setSkinName] = useState("");
   const [playerName, setPlayerName] = useState("");
-  const [skinUrl, setSkinUrl] = useState("");
-  const [skinImporting, setSkinImporting] = useState<"file" | "player" | "url" | null>(null);
+  const [skinImporting, setSkinImporting] = useState<"file" | "player" | null>(null);
   const [renamingSkinId, setRenamingSkinId] = useState<string | null>(null);
   const [renameSkinName, setRenameSkinName] = useState("");
   const [confirmDeleteSkinId, setConfirmDeleteSkinId] = useState<string | null>(null);
@@ -3076,35 +3076,6 @@ function ProfileView({
       await invoke("open_namemc_search", { username });
     } catch (reason) {
       setSkinImportError(errorMessage(reason));
-    }
-  }
-
-  async function importTextureUrl() {
-    const sourceUrl = skinUrl.trim();
-    if (!sourceUrl) {
-      setSkinImportError("Pega la URL HTTPS de una textura de Minecraft.");
-      return;
-    }
-    setSkinImporting("url");
-    setSkinImportError(null);
-    setSkinLibraryError(null);
-    setSkinLibraryNotice(null);
-    try {
-      const saved = await invoke<SkinLibraryEntry>("import_skin_from_url", {
-        name: skinName.trim() || "Skin importada",
-        url: sourceUrl,
-      });
-      setSkinLibrary((current) => [saved, ...current]);
-      setSelectedSkinId(saved.id);
-      setSkinUrl("");
-      setSkinName("");
-      setSkinImportError(null);
-      setSkinImportOpen(false);
-      setSkinLibraryNotice("Skin añadida a la biblioteca.");
-    } catch (reason) {
-      setSkinImportError(errorMessage(reason));
-    } finally {
-      setSkinImporting(null);
     }
   }
 
@@ -3347,7 +3318,7 @@ function ProfileView({
                 aria-pressed={skinModel === "classic"}
                 onClick={() => setSkinModel("classic")}
               >
-                <span className="skin-model-silhouette classic" aria-hidden="true"><i /><i /><i /><i /></span>
+                <SkinModelIcon model="classic" />
                 <span><strong>Classic</strong><small>Brazos anchos</small></span>
                 {skinModel === "classic" && <Check size={15} />}
               </button>
@@ -3357,7 +3328,7 @@ function ProfileView({
                 aria-pressed={skinModel === "slim"}
                 onClick={() => setSkinModel("slim")}
               >
-                <span className="skin-model-silhouette slim" aria-hidden="true"><i /><i /><i /><i /></span>
+                <SkinModelIcon model="slim" />
                 <span><strong>Slim</strong><small>Brazos finos</small></span>
                 {skinModel === "slim" && <Check size={15} />}
               </button>
@@ -3426,7 +3397,7 @@ function ProfileView({
               <div className="profile-skin-empty">
                 <div className="heading-icon"><Palette size={17} /></div>
                 <strong>Aún no tienes skins guardadas</strong>
-                <span>Importa una imagen PNG, busca un jugador o pega una URL de textura.</span>
+                <span>Importa una imagen PNG o busca un jugador.</span>
                 <button className="secondary-button" type="button" onClick={openSkinImport}>
                   <Plus size={14} /> Añadir skin
                 </button>
@@ -3434,7 +3405,7 @@ function ProfileView({
             ) : (
               <div className="profile-skin-grid">
                 <button className="profile-skin-add-card" type="button" onClick={openSkinImport}>
-                  <span><Plus size={19} /></span><strong>Añadir skin</strong><small>PNG, jugador o URL</small>
+                  <span><Plus size={19} /></span><strong>Añadir skin</strong><small>PNG o jugador</small>
                 </button>
                 {skinLibrary.map((skin) => (
                   <article
@@ -3602,29 +3573,6 @@ function ProfileView({
                   <span>La importación consulta el perfil público de Minecraft.</span>
                   <button className="quiet-button name-mc-link" type="button" onClick={() => void openNameMcSearch()} disabled={!playerName.trim() || skinImporting !== null}>
                     <ExternalLink size={13} /> Abrir este nick en NameMC
-                  </button>
-                </div>
-              </form>
-              <form
-                className="profile-skin-import-option"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void importTextureUrl();
-                }}
-              >
-                <label htmlFor="skin-texture-url"><strong>Desde una URL</strong><span>Debe ser textures.minecraft.net por seguridad.</span></label>
-                <div className="profile-skin-import-control">
-                  <input
-                    id="skin-texture-url"
-                    type="url"
-                    value={skinUrl}
-                    onChange={(event) => setSkinUrl(event.target.value)}
-                    placeholder="https://textures.minecraft.net/texture/…"
-                    disabled={skinImporting !== null}
-                  />
-                  <button className="secondary-button" type="submit" disabled={skinImporting !== null}>
-                    {skinImporting === "url" ? <span className="spinner" /> : <Plus size={14} />}
-                    Importar
                   </button>
                 </div>
               </form>

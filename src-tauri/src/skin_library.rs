@@ -175,17 +175,6 @@ pub fn mark_active(app: &tauri::AppHandle, skin_id: &str, texture_url: &str) -> 
     write_library(&root, &library)
 }
 
-pub async fn import_from_url(
-    app: &tauri::AppHandle,
-    name: &str,
-    source_url: &str,
-) -> Result<SkinLibraryEntry, String> {
-    let url = validate_texture_url(source_url)?;
-    let source_texture_url = url.as_str().to_owned();
-    let image = download_skin(&http_client()?, url).await?;
-    store_image(app, name, &image, Some(source_texture_url))
-}
-
 pub async fn import_from_username(
     app: &tauri::AppHandle,
     name: &str,
