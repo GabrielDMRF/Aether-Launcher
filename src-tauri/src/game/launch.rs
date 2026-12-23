@@ -339,6 +339,7 @@ async fn launch_with_configuration(
     );
 
     let mut child = Command::new(&java);
+    configure_java_command(child.as_std_mut());
     child
         .args(args)
         .current_dir(&instance_game_directory)
@@ -510,7 +511,9 @@ pub(super) async fn find_java(
 
     let mut found_major = None;
     for candidate in candidates {
-        let output = Command::new(&candidate).arg("-version").output().await;
+        let mut command = Command::new(&candidate);
+        configure_java_command(command.as_std_mut());
+        let output = command.arg("-version").output().await;
         let output = match output {
             Ok(output) => output,
             Err(error) if configured_path.is_some() => {
@@ -543,6 +546,18 @@ pub(super) async fn find_java(
     Err(format!(
         "No se encontró Java {required_major} en JAVA_HOME ni en PATH. La instalación automática de Java se añadirá en una fase posterior."
     ))
+}
+
+fn configure_java_command(command: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        command.creation_flags(0x0800_0000);
+    }
+
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 fn java_executable_name() -> &'static str {
@@ -667,6 +682,17 @@ mod tests {
     use super::{collect_arguments, inferred_java_major, parse_java_major, substitute};
     use crate::game::manifest::{ArgumentValue, ConditionalArgument, LaunchArgument};
     use std::collections::HashMap;
+
+    #[cfg(windows)]
+    #[test]
+    fn configured_processes_suppress_console_and_keep_captured_output() {
+        let mut command = std::process::Command::new("cmd.exe");
+        super::configure_java_command(&mut command);
+        let output = command.args(["/C", "echo", "captured"]).output().unwrap();
+
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("captured"));
+    }
 
     #[test]
     fn parses_modern_and_legacy_java_versions() {

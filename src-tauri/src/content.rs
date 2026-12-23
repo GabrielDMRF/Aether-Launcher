@@ -51,11 +51,17 @@ pub struct JavaNewsItem {
     pub kind: String,
     pub date: String,
     pub summary: String,
+    pub content_path: String,
 }
 
 #[derive(Deserialize)]
 struct JavaNewsFeed {
     entries: Vec<JavaNewsEntry>,
+}
+
+#[derive(Deserialize)]
+struct JavaNewsContent {
+    body: String,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +73,15 @@ struct JavaNewsEntry {
     kind: String,
     date: String,
     short_text: String,
+    content_path: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModVersion {
+    pub version_id: String,
+    pub version: String,
+    pub published_at: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -113,6 +128,9 @@ struct ModrinthHit {
 
 #[derive(Deserialize)]
 struct ModrinthVersion {
+    id: String,
+    version_number: String,
+    date_published: String,
     files: Vec<ModrinthFile>,
     dependencies: Option<Vec<ModrinthDependency>>,
     #[serde(default)]
@@ -189,7 +207,10 @@ struct CurseForgeLogo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CurseForgeFile {
+    id: u64,
     file_name: String,
+    display_name: Option<String>,
+    file_date: Option<String>,
     download_url: Option<String>,
     file_length: u64,
     dependencies: Option<Vec<CurseForgeDependency>>,
@@ -352,8 +373,51 @@ pub async fn java_news() -> Result<Vec<JavaNewsItem>, String> {
             kind: entry.kind,
             date: entry.date,
             summary: entry.short_text,
+            content_path: entry.content_path,
         })
         .collect())
+}
+
+pub async fn java_news_details(content_path: &str) -> Result<String, String> {
+    let path = validate_java_news_content_path(content_path)?;
+    let client = http_client()?;
+    let response = client
+        .get(format!("https://launchercontent.mojang.com/v2/{path}"))
+        .send()
+        .await
+        .map_err(|error| format!("No se pudo cargar la noticia oficial: {error}"))?
+        .error_for_status()
+        .map_err(|error| format!("Mojang rechazó la consulta de la noticia: {error}"))?;
+    if response
+        .content_length()
+        .map_or(false, |length| length > 4 * 1024 * 1024)
+    {
+        return Err("La noticia oficial supera el tamaño permitido.".into());
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("No se pudo leer la noticia oficial: {error}"))?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("La noticia oficial supera el tamaño permitido.".into());
+    }
+    let content: JavaNewsContent = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("El contenido de la noticia no es válido: {error}"))?;
+    Ok(content.body)
+}
+
+fn validate_java_news_content_path(content_path: &str) -> Result<&str, String> {
+    let path = content_path.trim();
+    if !path.starts_with("javaPatchNotes/")
+        || !path.ends_with(".json")
+        || path.contains("..")
+        || !path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'))
+    {
+        return Err("La ruta de la noticia no es válida.".into());
+    }
+    Ok(path)
 }
 
 pub async fn search_mods(
@@ -471,6 +535,84 @@ fn validate_search_query(query: &str) -> Result<&str, String> {
     Ok(query)
 }
 
+pub async fn list_mod_versions(
+    source: &str,
+    project_id: &str,
+    minecraft_version: &str,
+    loader: Option<&str>,
+) -> Result<Vec<ModVersion>, String> {
+    validate_version(minecraft_version)?;
+    let client = http_client()?;
+    match source {
+        "modrinth" => {
+            validate_project_id(project_id)?;
+            let url = format!("{MODRINTH_API}/project/{project_id}/version");
+            let versions: Vec<ModrinthVersion> = client
+                .get(url)
+                .query(&[("game_versions", format!(r#"["{minecraft_version}"]"#))])
+                .send()
+                .await
+                .map_err(|error| {
+                    format!("No se pudieron consultar las versiones del mod: {error}")
+                })?
+                .error_for_status()
+                .map_err(|error| format!("Modrinth rechazó la consulta de versiones: {error}"))?
+                .json()
+                .await
+                .map_err(|error| format!("La lista de versiones del mod no es válida: {error}"))?;
+            let mut compatible = versions
+                .into_iter()
+                .filter(|version| modrinth_version_matches(version, loader, None))
+                .map(|version| ModVersion {
+                    version_id: version.id,
+                    version: version.version_number,
+                    published_at: version.date_published,
+                })
+                .collect::<Vec<_>>();
+            compatible.sort_by(|left, right| right.published_at.cmp(&left.published_at));
+            Ok(compatible)
+        }
+        "curseforge" => {
+            let project_number = project_id
+                .parse::<u64>()
+                .map_err(|_| "El ID de mod de CurseForge no es válido.".to_owned())?;
+            let api_key =
+                load_curseforge_api_key()?.ok_or_else(|| CURSEFORGE_KEY_MISSING.to_owned())?;
+            let mut request = client
+                .get(format!("{CURSEFORGE_API}/mods/{project_number}/files"))
+                .header("x-api-key", api_key)
+                .query(&[("gameVersion", minecraft_version), ("pageSize", "50")]);
+            if let Some(loader_id) = loader.and_then(curseforge_loader_id) {
+                request = request.query(&[("modLoaderType", loader_id)]);
+            }
+            let response: CurseForgeResponse<Vec<CurseForgeFile>> = request
+                .send()
+                .await
+                .map_err(|error| {
+                    format!("No se pudieron consultar las versiones de CurseForge: {error}")
+                })?
+                .error_for_status()
+                .map_err(|error| format!("CurseForge rechazó la consulta de versiones: {error}"))?
+                .json()
+                .await
+                .map_err(|error| {
+                    format!("La lista de versiones de CurseForge no es válida: {error}")
+                })?;
+            Ok(response
+                .data
+                .into_iter()
+                .filter(|file| curseforge_file_matches(file, None))
+                .map(|file| ModVersion {
+                    version_id: file.id.to_string(),
+                    version: file.display_name.unwrap_or(file.file_name),
+                    published_at: file.file_date.unwrap_or_default(),
+                })
+                .collect())
+        }
+        _ => Err("El catálogo seleccionado no es compatible.".into()),
+    }
+}
+
 pub async fn install_mod(
     app: &tauri::AppHandle,
     instance_id: &str,
@@ -478,6 +620,7 @@ pub async fn install_mod(
     project_id: &str,
     minecraft_version: &str,
     loader: Option<&str>,
+    selected_version_id: Option<&str>,
 ) -> Result<String, String> {
     validate_version(minecraft_version)?;
     let _operation_guard = MOD_OPERATION_LOCK.lock().await;
@@ -497,6 +640,7 @@ pub async fn install_mod(
                 project_id,
                 minecraft_version,
                 loader,
+                selected_version_id,
                 &mut visited,
                 &mut files,
                 0,
@@ -514,6 +658,7 @@ pub async fn install_mod(
                 project_id,
                 minecraft_version,
                 loader,
+                selected_version_id,
                 &mut Vec::new(),
                 &mut files,
                 0,
@@ -606,6 +751,7 @@ pub async fn update_installed_mods(
                     &entry.project_id,
                     &instance.version_id,
                     entry.loader.as_deref(),
+                    None,
                     &mut Vec::new(),
                     &mut files,
                     0,
@@ -623,6 +769,7 @@ pub async fn update_installed_mods(
                     &entry.project_id,
                     &instance.version_id,
                     entry.loader.as_deref(),
+                    None,
                     &mut Vec::new(),
                     &mut files,
                     0,
@@ -1441,6 +1588,7 @@ async fn install_modrinth_project(
     project_id: &str,
     game_version: &str,
     loader: Option<&str>,
+    selected_version_id: Option<&str>,
     visited: &mut Vec<String>,
     installed_files: &mut Vec<String>,
     depth: usize,
@@ -1463,10 +1611,9 @@ async fn install_modrinth_project(
         .json()
         .await
         .map_err(|error| format!("La versión de {project_id} no es válida: {error}"))?;
-    let compatible = versions.into_iter().find(|version| {
-        version.files.iter().any(|file| file.primary)
-            && loader.map_or(true, |expected| version_matches_loader(version, expected))
-    });
+    let compatible = versions
+        .into_iter()
+        .find(|version| modrinth_version_matches(version, loader, selected_version_id));
     let version = compatible.ok_or_else(|| {
         format!("No hay una versión compatible de {project_id} para Minecraft {game_version}.")
     })?;
@@ -1474,7 +1621,7 @@ async fn install_modrinth_project(
     let file = version
         .files
         .into_iter()
-        .find(|file| file.primary)
+        .find(|file| file.primary && file.filename.to_ascii_lowercase().ends_with(".jar"))
         .ok_or_else(|| "El mod no contiene un archivo principal instalable.".to_owned())?;
     let mut count = 1;
     let expected_sha1 = file.hashes.and_then(|hashes| hashes.sha1);
@@ -1500,6 +1647,7 @@ async fn install_modrinth_project(
                 &id,
                 game_version,
                 loader,
+                None,
                 visited,
                 installed_files,
                 depth + 1,
@@ -1518,6 +1666,7 @@ async fn install_curseforge_project(
     project_id: &str,
     game_version: &str,
     loader: Option<&str>,
+    selected_version_id: Option<&str>,
     visited: &mut Vec<String>,
     installed_files: &mut Vec<String>,
     depth: usize,
@@ -1546,10 +1695,17 @@ async fn install_curseforge_project(
         .json()
         .await
         .map_err(|error| format!("La respuesta de CurseForge no es válida: {error}"))?;
+    let selected_file_id = selected_version_id
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| "La versión seleccionada de CurseForge no es válida.".to_owned())
+        })
+        .transpose()?;
     let file = response
         .data
         .into_iter()
-        .find(|file| file.download_url.is_some() && file.file_length <= MAX_MOD_BYTES)
+        .find(|file| curseforge_file_matches(file, selected_file_id))
         .ok_or_else(|| format!("No hay un archivo compatible para {project_id}."))?;
     let download_url = file.download_url.as_deref().ok_or_else(|| {
         "CurseForge no proporciona un enlace de descarga para este archivo.".to_owned()
@@ -1584,6 +1740,7 @@ async fn install_curseforge_project(
             &dependency.mod_id.to_string(),
             game_version,
             loader,
+            None,
             visited,
             installed_files,
             depth + 1,
@@ -1670,6 +1827,26 @@ async fn download_mod_file(
 
 fn version_matches_loader(version: &ModrinthVersion, loader: &str) -> bool {
     version.loaders.iter().any(|supported| supported == loader)
+}
+
+fn modrinth_version_matches(
+    version: &ModrinthVersion,
+    loader: Option<&str>,
+    selected_version_id: Option<&str>,
+) -> bool {
+    version
+        .files
+        .iter()
+        .any(|file| file.primary && file.filename.to_ascii_lowercase().ends_with(".jar"))
+        && loader.map_or(true, |expected| version_matches_loader(version, expected))
+        && selected_version_id.map_or(true, |expected| version.id == expected)
+}
+
+fn curseforge_file_matches(file: &CurseForgeFile, selected_file_id: Option<u64>) -> bool {
+    file.download_url.is_some()
+        && file.file_name.to_ascii_lowercase().ends_with(".jar")
+        && file.file_length <= MAX_MOD_BYTES
+        && selected_file_id.map_or(true, |expected| file.id == expected)
 }
 
 async fn get_json<T: for<'de> Deserialize<'de>>(
@@ -1817,10 +1994,74 @@ fn compare_dotted_versions(left: &str, right: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::{
-        installed_mod_from_filename, matches_neoforge_version, neoforge_prefix,
-        resolve_curseforge_api_key, validate_filename, validate_pack_path, validate_project_id,
-        validate_search_query, verify_sha1, xml_values,
+        curseforge_file_matches, installed_mod_from_filename, matches_neoforge_version,
+        modrinth_version_matches, neoforge_prefix, resolve_curseforge_api_key, validate_filename,
+        validate_java_news_content_path, validate_pack_path, validate_project_id,
+        validate_search_query, verify_sha1, xml_values, CurseForgeFile, ModrinthFile,
+        ModrinthVersion,
     };
+
+    #[test]
+    fn validates_official_java_news_content_paths() {
+        assert_eq!(
+            validate_java_news_content_path("javaPatchNotes/26-4-1.json").unwrap(),
+            "javaPatchNotes/26-4-1.json"
+        );
+        assert!(validate_java_news_content_path("../private.json").is_err());
+        assert!(validate_java_news_content_path("javaPatchNotes/../../private.json").is_err());
+        assert!(validate_java_news_content_path("https://example.invalid/news.json").is_err());
+    }
+
+    #[test]
+    fn selected_modrinth_version_must_match_game_loader_and_selected_id() {
+        let version = ModrinthVersion {
+            id: "selected-id".into(),
+            version_number: "1.2.3".into(),
+            date_published: "2026-01-01T00:00:00Z".into(),
+            files: vec![ModrinthFile {
+                url: "https://example.invalid/mod.jar".into(),
+                filename: "mod.jar".into(),
+                primary: true,
+                size: None,
+                hashes: None,
+            }],
+            dependencies: None,
+            loaders: vec!["fabric".into()],
+        };
+        assert!(modrinth_version_matches(
+            &version,
+            Some("fabric"),
+            Some("selected-id")
+        ));
+        assert!(!modrinth_version_matches(
+            &version,
+            Some("forge"),
+            Some("selected-id")
+        ));
+        assert!(!modrinth_version_matches(
+            &version,
+            Some("fabric"),
+            Some("another-id")
+        ));
+    }
+
+    #[test]
+    fn selected_curseforge_file_must_match_id_and_be_installable() {
+        let mut file = CurseForgeFile {
+            id: 42,
+            file_name: "mod-1.2.3.jar".into(),
+            display_name: Some("1.2.3".into()),
+            file_date: None,
+            download_url: Some("https://example.invalid/mod.jar".into()),
+            file_length: 128,
+            dependencies: None,
+            hashes: None,
+        };
+        assert!(curseforge_file_matches(&file, Some(42)));
+        assert!(!curseforge_file_matches(&file, Some(41)));
+        file.file_name = "mod-pack.zip".into();
+        assert!(!curseforge_file_matches(&file, None));
+    }
 
     #[test]
     fn resolves_curseforge_key_from_environment_before_legacy_storage() {

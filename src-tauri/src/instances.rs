@@ -12,7 +12,7 @@ use tauri::Manager;
 const MIN_RAM_MB: u32 = 512;
 const MAX_RAM_MB: u32 = 32_768;
 const MAX_JVM_ARGUMENTS: usize = 64;
-const MAX_COVER_BYTES: usize = 1_048_576;
+const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
 const MAX_COVER_BASE64_BYTES: usize = ((MAX_COVER_BYTES + 2) / 3) * 4;
 const DEFAULT_CUSTOM_COVER_ACCENT: &str = "#c4f269";
 
@@ -114,7 +114,7 @@ pub fn update(
     version_id: &str,
     ram_mb: u32,
     jvm_args: Vec<String>,
-    cover_id: &str,
+    cover_id: Option<&str>,
     cover_image_base64: Option<&str>,
     cover_accent: Option<&str>,
 ) -> Result<GameInstance, String> {
@@ -124,14 +124,7 @@ pub fn update(
         .iter_mut()
         .find(|instance| instance.id == instance_id)
         .ok_or_else(|| "No se encontró la instancia que intentas editar.".to_owned())?;
-    set_cover(
-        app,
-        instance,
-        cover_id,
-        cover_image_base64,
-        cover_accent,
-        None,
-    )?;
+    set_cover_if_provided(app, instance, cover_id, cover_image_base64, cover_accent)?;
     instance.name = validate_name(name)?;
     let updated_version_id = validate_version_id(version_id)?;
     if instance.version_id != updated_version_id {
@@ -425,6 +418,34 @@ fn set_cover(
     Ok(())
 }
 
+fn set_cover_if_provided(
+    app: &tauri::AppHandle,
+    instance: &mut StoredInstance,
+    cover_id: Option<&str>,
+    image_base64: Option<&str>,
+    cover_accent: Option<&str>,
+) -> Result<(), String> {
+    let Some(cover_id) = validate_optional_cover_update(cover_id, image_base64, cover_accent)?
+    else {
+        return Ok(());
+    };
+
+    set_cover(app, instance, cover_id, image_base64, cover_accent, None)
+}
+
+fn validate_optional_cover_update<'a>(
+    cover_id: Option<&'a str>,
+    image_base64: Option<&str>,
+    cover_accent: Option<&str>,
+) -> Result<Option<&'a str>, String> {
+    if cover_id.is_none() && (image_base64.is_some() || cover_accent.is_some()) {
+        return Err(
+            "Debes seleccionar una portada al enviar una imagen o un color personalizado.".into(),
+        );
+    }
+    Ok(cover_id)
+}
+
 fn validate_cover_accent(value: &str) -> Result<String, String> {
     if value.len() != 7
         || !value.starts_with('#')
@@ -437,14 +458,14 @@ fn validate_cover_accent(value: &str) -> Result<String, String> {
 
 fn validate_cover_base64_length(encoded: &str) -> Result<(), String> {
     if encoded.len() > MAX_COVER_BASE64_BYTES {
-        return Err("La imagen de portada no puede superar 1 MB.".into());
+        return Err("La imagen de portada no puede superar 10 MiB.".into());
     }
     Ok(())
 }
 
 fn cover_image_extension(bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.len() > MAX_COVER_BYTES {
-        return Err("La imagen de portada no puede superar 1 MB.".into());
+        return Err("La imagen de portada no puede superar 10 MiB.".into());
     }
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Ok("png")
@@ -1041,9 +1062,47 @@ mod tests {
         assert_eq!(cover_image_extension(b"\xff\xd8\xffrest").unwrap(), "jpg");
         assert_eq!(cover_image_extension(b"RIFF0000WEBPrest").unwrap(), "webp");
         assert!(cover_image_extension(b"not an image").is_err());
-        assert!(cover_image_extension(&vec![0; MAX_COVER_BYTES + 1]).is_err());
+        let mut maximum_sized_png = vec![0; MAX_COVER_BYTES];
+        maximum_sized_png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        assert_eq!(cover_image_extension(&maximum_sized_png).unwrap(), "png");
+        maximum_sized_png.push(0);
+        assert_eq!(
+            cover_image_extension(&maximum_sized_png).unwrap_err(),
+            "La imagen de portada no puede superar 10 MiB."
+        );
         assert!(validate_cover_base64_length(&"A".repeat(MAX_COVER_BASE64_BYTES)).is_ok());
-        assert!(validate_cover_base64_length(&"A".repeat(MAX_COVER_BASE64_BYTES + 1)).is_err());
+        assert_eq!(
+            validate_cover_base64_length(&"A".repeat(MAX_COVER_BASE64_BYTES + 1)).unwrap_err(),
+            "La imagen de portada no puede superar 10 MiB."
+        );
+    }
+
+    #[test]
+    fn omitted_cover_update_preserves_existing_cover_and_rejects_partial_edits() {
+        let mut instance =
+            super::new_instance("Test instance", "1.21.1", 2048, Vec::new()).unwrap();
+        instance.cover_id = "custom".into();
+        instance.cover_image_extension = Some("webp".into());
+        instance.cover_accent = Some("#123456".into());
+
+        assert_eq!(
+            super::validate_optional_cover_update(None, None, None).unwrap(),
+            None
+        );
+        assert_eq!(instance.cover_id, "custom");
+        assert_eq!(instance.cover_image_extension.as_deref(), Some("webp"));
+        assert_eq!(instance.cover_accent.as_deref(), Some("#123456"));
+        assert!(super::validate_optional_cover_update(None, Some("image"), None).is_err());
+        assert!(super::validate_optional_cover_update(None, None, Some("#abcdef")).is_err());
+        assert_eq!(
+            super::validate_optional_cover_update(
+                Some("custom"),
+                Some("encoded-image"),
+                Some("#abcdef")
+            )
+            .unwrap(),
+            Some("custom")
+        );
     }
 
     #[test]

@@ -45,6 +45,15 @@ jobs:
           npm ci
           node scripts/verify-release-version.mjs
 
+      - name: Pre-release validation
+        run: |
+          npm run build
+          node scripts/verify-latest-fabric.mjs
+
+      - name: Test Rust launcher
+        working-directory: src-tauri
+        run: cargo test --locked
+
       - name: Load public Microsoft OAuth client ID
         run: |
           node -e "const fs=require('node:fs'); const match=fs.readFileSync('.env.example','utf8').match(/^VITE_MICROSOFT_CLIENT_ID=(.+)$/m); if(!match) throw new Error('VITE_MICROSOFT_CLIENT_ID is missing from .env.example'); fs.appendFileSync(process.env.GITHUB_ENV, 'VITE_MICROSOFT_CLIENT_ID='+match[1]+'\n');"
@@ -88,58 +97,6 @@ jobs:
             console.log(`Verified updater platforms: ${required.join(", ")}`);
           ' "$RUNNER_TEMP/updater-manifest/latest.json"
           gh release edit "$TAG" --draft=false --repo "$REPOSITORY"
-
-  publish-macos:
-    needs: verify-updater-manifest
-    runs-on: macos-latest
-    continue-on-error: true
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - architecture: Apple Silicon
-            target: aarch64-apple-darwin
-          - architecture: Intel
-            target: x86_64-apple-darwin
-    name: publish-macos (${{ matrix.architecture }})
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Verify release versions
-        run: |
-          npm ci
-          node scripts/verify-release-version.mjs
-
-      - name: Load public Microsoft OAuth client ID
-        run: |
-          node -e "const fs=require('node:fs'); const match=fs.readFileSync('.env.example','utf8').match(/^VITE_MICROSOFT_CLIENT_ID=(.+)$/m); if(!match) throw new Error('VITE_MICROSOFT_CLIENT_ID is missing from .env.example'); fs.appendFileSync(process.env.GITHUB_ENV, 'VITE_MICROSOFT_CLIENT_ID='+match[1]+'\n');"
-
-      - name: Build and publish macOS bundle
-        uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Aether Launcher ${{ github.ref_name }}
-          releaseBody: "Consulta las notas de versión y descarga el instalador correspondiente a tu sistema."
-          generateReleaseNotes: true
-          releaseDraft: false
-          prerelease: ${{ startsWith(github.ref_name, 'beta-') }}
-          args: "--target ${{ matrix.target }}"
-          uploadUpdaterJson: true
-          uploadUpdaterSignatures: true
 
   publish-beta-channel:
     if: startsWith(github.ref_name, 'beta-')

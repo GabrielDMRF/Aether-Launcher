@@ -182,7 +182,7 @@ fn update_instance(
     version_id: String,
     ram_mb: u32,
     jvm_args: Vec<String>,
-    cover_id: String,
+    cover_id: Option<String>,
     cover_image_base64: Option<String>,
     cover_accent: Option<String>,
 ) -> Result<instances::GameInstance, String> {
@@ -193,7 +193,7 @@ fn update_instance(
         &version_id,
         ram_mb,
         jvm_args,
-        &cover_id,
+        cover_id.as_deref(),
         cover_image_base64.as_deref(),
         cover_accent.as_deref(),
     )
@@ -267,6 +267,11 @@ async fn get_java_news() -> Result<Vec<content::JavaNewsItem>, String> {
 }
 
 #[tauri::command]
+async fn get_java_news_details(content_path: String) -> Result<String, String> {
+    content::java_news_details(&content_path).await
+}
+
+#[tauri::command]
 async fn list_screenshots(
     app: AppHandle,
     instance_id: String,
@@ -322,6 +327,16 @@ async fn search_mods(
 }
 
 #[tauri::command]
+async fn list_mod_versions(
+    source: String,
+    project_id: String,
+    minecraft_version: String,
+    loader: Option<String>,
+) -> Result<Vec<content::ModVersion>, String> {
+    content::list_mod_versions(&source, &project_id, &minecraft_version, loader.as_deref()).await
+}
+
+#[tauri::command]
 async fn install_mod(
     app: AppHandle,
     instance_id: String,
@@ -329,6 +344,7 @@ async fn install_mod(
     project_id: String,
     minecraft_version: String,
     loader: Option<String>,
+    version_id: Option<String>,
 ) -> Result<String, String> {
     content::install_mod(
         &app,
@@ -337,6 +353,7 @@ async fn install_mod(
         &project_id,
         &minecraft_version,
         loader.as_deref(),
+        version_id.as_deref(),
     )
     .await
 }
@@ -480,12 +497,14 @@ pub fn run() {
             delete_instance,
             list_loader_versions,
             get_java_news,
+            get_java_news_details,
             list_screenshots,
             read_screenshot,
             open_skin_management,
             open_namemc_search,
             install_loader,
             search_mods,
+            list_mod_versions,
             install_mod,
             update_installed_mods,
             install_modpack,

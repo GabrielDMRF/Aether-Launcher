@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -192,6 +192,12 @@ type ModSearchResult = {
   source: string;
 };
 
+type ModVersion = {
+  versionId: string;
+  version: string;
+  publishedAt: string;
+};
+
 type InstalledMod = {
   filename: string;
   enabled: boolean;
@@ -209,6 +215,7 @@ type JavaNewsItem = {
   kind: string;
   date: string;
   summary: string;
+  contentPath: string;
 };
 
 type ScreenshotInfo = {
@@ -466,6 +473,12 @@ function playNotificationChime() {
 
 function App() {
   const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    const preventNativeContextMenu = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener("contextmenu", preventNativeContextMenu);
+    return () => window.removeEventListener("contextmenu", preventNativeContextMenu);
+  }, []);
   const [account, setAccount] = useState<Account | null>(null);
   const [savedAccounts, setSavedAccounts] = useState<Account[]>([]);
   const [sessionStatus, setSessionStatus] = useState<AccountSessionStatus>("checking");
@@ -1272,6 +1285,7 @@ function App() {
         versionId,
         ramMb: active.ramMb,
         jvmArgs: active.jvmArgs,
+        coverId: active.coverId,
       });
       setInstances((current) => current.map((item) => item.id === updated.id ? updated : item));
       setSelectedVersion(updated.versionId);
@@ -1833,6 +1847,10 @@ function NewsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "release" | "snapshot">("all");
+  const [selectedItem, setSelectedItem] = useState<JavaNewsItem | null>(null);
+  const [article, setArticle] = useState<string | null>(null);
+  const [articleLoading, setArticleLoading] = useState(false);
+  const [articleError, setArticleError] = useState<string | null>(null);
   const visibleItems = items.filter((item) =>
     filter === "all" || (filter === "release" ? item.kind === "release" : item.kind !== "release"),
   );
@@ -1852,6 +1870,29 @@ function NewsView() {
   useEffect(() => {
     void loadNews();
   }, []);
+
+  useEffect(() => {
+    if (!selectedItem) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedItem(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [selectedItem]);
+
+  async function openArticle(item: JavaNewsItem) {
+    setSelectedItem(item);
+    setArticle(null);
+    setArticleError(null);
+    setArticleLoading(true);
+    try {
+      setArticle(await invoke<string>("get_java_news_details", { contentPath: item.contentPath }));
+    } catch (reason) {
+      setArticleError(errorMessage(reason));
+    } finally {
+      setArticleLoading(false);
+    }
+  }
 
   return (
     <section className="utility-view" aria-labelledby="news-title">
@@ -1883,7 +1924,20 @@ function NewsView() {
       {!loading && !error && !visibleItems.length && <p className="muted-copy utility-empty">No hay noticias en esta categoría.</p>}
       <div className="news-grid">
         {visibleItems.map((item) => (
-          <article className="news-card" key={`${item.version}:${item.date}`}>
+          <article
+            className="news-card"
+            key={`${item.version}:${item.date}`}
+            role="button"
+            tabIndex={0}
+            aria-label={`Leer la noticia completa: ${item.title}`}
+            onClick={() => void openArticle(item)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                void openArticle(item);
+              }
+            }}
+          >
             <div className={item.kind === "release" ? "news-card-art release" : "news-card-art snapshot"} aria-hidden="true">
               <span>{item.version}</span>
             </div>
@@ -1896,13 +1950,57 @@ function NewsView() {
               </div>
               <h2>{item.title}</h2>
               <p className="news-summary">{item.summary}</p>
+              <span className="news-read-more">Leer noticia completa <ArrowUpRight size={14} /></span>
             </div>
           </article>
         ))}
       </div>
       <p className="news-source">Fuente: notas de versión oficiales de Minecraft Java Edition.</p>
+      {selectedItem && (
+        <div className="confirm-overlay news-article-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setSelectedItem(null);
+        }}>
+          <article className="news-article-dialog" role="dialog" aria-modal="true" aria-labelledby="news-article-title">
+            <button className="catalog-close-button" type="button" aria-label="Cerrar noticia" onClick={() => setSelectedItem(null)}><X size={17} /></button>
+            <span className="news-type">{selectedItem.kind === "release" ? "LANZAMIENTO" : "SNAPSHOT"} · {formatNewsDate(selectedItem.date)}</span>
+            <h2 id="news-article-title">{selectedItem.title}</h2>
+            {articleLoading && <div className="utility-loading"><span className="spinner" /> Cargando noticia completa…</div>}
+            {articleError && <p className="utility-error" role="alert">{articleError}</p>}
+            {article && <div className="news-article-body">{renderNewsArticle(article)}</div>}
+          </article>
+        </div>
+      )}
     </section>
   );
+}
+
+function renderNewsArticle(markup: string): ReactNode[] {
+  const document = new DOMParser().parseFromString(markup, "text/html");
+  const allowedTags = new Set(["P", "H1", "H2", "H3", "UL", "OL", "LI", "STRONG", "B", "EM", "I", "BR"]);
+  const renderNode = (node: ChildNode, key: string): ReactNode => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+    if (!(node instanceof HTMLElement) || !allowedTags.has(node.tagName)) {
+      return Array.from(node.childNodes).map((child, index) => renderNode(child, `${key}-${index}`));
+    }
+    const children = Array.from(node.childNodes).map((child, index) => renderNode(child, `${key}-${index}`));
+    const props = { key };
+    switch (node.tagName) {
+      case "P": return <p {...props}>{children}</p>;
+      case "H1": return <h3 {...props}>{children}</h3>;
+      case "H2": return <h3 {...props}>{children}</h3>;
+      case "H3": return <h4 {...props}>{children}</h4>;
+      case "UL": return <ul {...props}>{children}</ul>;
+      case "OL": return <ol {...props}>{children}</ol>;
+      case "LI": return <li {...props}>{children}</li>;
+      case "STRONG":
+      case "B": return <strong {...props}>{children}</strong>;
+      case "EM":
+      case "I": return <em {...props}>{children}</em>;
+      case "BR": return <br {...props} />;
+      default: return children;
+    }
+  };
+  return Array.from(document.body.childNodes).map((node, index) => renderNode(node, `article-${index}`));
 }
 
 function NotificationsView({
@@ -2133,6 +2231,9 @@ function ExploreView({
   const [curseForgeKeyRequired, setCurseForgeKeyRequired] = useState(false);
   const [pendingInstall, setPendingInstall] = useState<ModSearchResult | null>(null);
   const [installTargetId, setInstallTargetId] = useState("");
+  const [modVersions, setModVersions] = useState<ModVersion[]>([]);
+  const [selectedModVersionId, setSelectedModVersionId] = useState("");
+  const [modVersionsLoading, setModVersionsLoading] = useState(false);
   const [installingProjectId, setInstallingProjectId] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -2142,6 +2243,38 @@ function ExploreView({
     : [];
   const installTarget = compatibleInstances.find((entry) => entry.id === installTargetId) ?? null;
   const canInstall = Boolean(instance?.loader && compatibleInstances.length);
+
+  useEffect(() => {
+    if (!pendingInstall || projectType !== "mod" || !installTarget) {
+      setModVersions([]);
+      setSelectedModVersionId("");
+      return;
+    }
+    let active = true;
+    setModVersionsLoading(true);
+    setInstallError(null);
+    invoke<ModVersion[]>("list_mod_versions", {
+      source: pendingInstall.source,
+      projectId: pendingInstall.projectId,
+      minecraftVersion: installTarget.versionId,
+      loader: installTarget.loader,
+    })
+      .then((versions) => {
+        if (!active) return;
+        setModVersions(versions);
+        setSelectedModVersionId(versions[0]?.versionId ?? "");
+        if (!versions.length) setInstallError("No hay versiones descargables compatibles con esta instancia.");
+      })
+      .catch((reason: unknown) => {
+        if (active) setInstallError(errorMessage(reason));
+      })
+      .finally(() => {
+        if (active) setModVersionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingInstall?.projectId, pendingInstall?.source, projectType, installTarget?.id, installTarget?.versionId, installTarget?.loader]);
 
   useEffect(() => {
     if (!instances.length) {
@@ -2205,6 +2338,16 @@ function ExploreView({
     };
   }, [instance?.id, instance?.versionId, instance?.loader, source, projectType, submittedQuery, requestId]);
 
+  useEffect(() => {
+    const normalizedQuery = query.trim();
+    if (normalizedQuery.length === 1 || normalizedQuery === submittedQuery) return;
+    const timer = window.setTimeout(() => {
+      setSubmittedQuery(normalizedQuery);
+      setRequestId((current) => current + 1);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [query, submittedQuery]);
+
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const normalizedQuery = query.trim();
@@ -2241,6 +2384,7 @@ function ExploreView({
           projectId: pendingInstall.projectId,
           minecraftVersion: installTarget.versionId,
           loader: installTarget.loader,
+          versionId: selectedModVersionId,
         });
         onSelectInstance(installTarget);
         setNotice(message);
@@ -2326,7 +2470,7 @@ function ExploreView({
               <label className="sr-only" htmlFor="explore-query">Buscar mods o modpacks</label>
               <div className="catalog-search-field">
                 <Search size={16} aria-hidden="true" />
-                <input id="explore-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Buscar ${projectType === "modpack" ? "modpacks" : "mods"}…`} maxLength={120} disabled={loading || installing} />
+                <input id="explore-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Buscar ${projectType === "modpack" ? "modpacks" : "mods"}…`} maxLength={120} disabled={installing} />
               </div>
               <button className="catalog-search-button" type="submit" disabled={loading || installing || query.trim().length === 1}>
                 {loading ? <span className="spinner" /> : <Search size={16} />} <span>{loading ? "Buscando…" : "Buscar"}</span>
@@ -2447,10 +2591,28 @@ function ExploreView({
                 </button>
               ))}
             </div>
+            {projectType === "mod" && (
+              <label className="catalog-version-picker">
+                <span>Versión del mod</span>
+                <select
+                  value={selectedModVersionId}
+                  onChange={(event) => setSelectedModVersionId(event.target.value)}
+                  disabled={modVersionsLoading || Boolean(installingProjectId) || !modVersions.length}
+                >
+                  {modVersionsLoading && <option value="">Cargando versiones compatibles…</option>}
+                  {!modVersionsLoading && !modVersions.length && <option value="">No hay versiones compatibles</option>}
+                  {modVersions.map((version) => (
+                    <option key={version.versionId} value={version.versionId}>
+                      {version.version}{version.publishedAt ? ` · ${formatNewsDate(version.publishedAt)}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {installError && <p className="error-message confirm-dialog-error" role="alert">{installError}</p>}
             <div className="confirm-dialog-actions">
               <button className="secondary-button" type="button" disabled={Boolean(installingProjectId)} onClick={() => setPendingInstall(null)}>Cancelar</button>
-              <button className="create-instance-button" type="button" disabled={!installTarget || Boolean(installingProjectId)} onClick={() => void installSelected()}>
+              <button className="create-instance-button" type="button" disabled={!installTarget || Boolean(installingProjectId) || modVersionsLoading || (projectType === "mod" && !selectedModVersionId)} onClick={() => void installSelected()}>
                 {installingProjectId ? <span className="spinner" /> : <Download size={14} />}
                 {installingProjectId ? "Instalando…" : projectType === "modpack" ? "Importar aquí" : "Instalar aquí"}
               </button>
@@ -2609,8 +2771,8 @@ function InstanceCoverPicker({
       setError("Elige una imagen PNG, JPEG o WebP.");
       return;
     }
-    if (file.size === 0 || file.size > 1_048_576) {
-      setError("La imagen debe pesar como máximo 1 MB.");
+    if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+      setError("La imagen debe pesar como máximo 10 MB.");
       return;
     }
     try {
@@ -2692,6 +2854,7 @@ function InstanceCoverPicker({
           aria-label="Elegir imagen de portada"
         />
       </div>
+      <p className="instance-cover-hint">PNG, JPEG o WebP · hasta 10 MB</p>
       {error && <p className="error-message instance-cover-error" role="alert">{error}</p>}
     </div>
   );
@@ -3749,6 +3912,10 @@ function ModsView({
   const [settingsSection, setSettingsSection] = useState<"general" | "java" | "loader" | "advanced">("general");
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [pendingModRemoval, setPendingModRemoval] = useState<string | null>(null);
+  const [pendingModVersion, setPendingModVersion] = useState<ModSearchResult | null>(null);
+  const [availableModVersions, setAvailableModVersions] = useState<ModVersion[]>([]);
+  const [selectedModVersion, setSelectedModVersion] = useState("");
+  const [loadingModVersions, setLoadingModVersions] = useState(false);
   const [pendingInstanceDelete, setPendingInstanceDelete] = useState(false);
   const [pendingLoaderChange, setPendingLoaderChange] = useState(false);
   const [lastSessionAt, setLastSessionAt] = useState<number | null>(null);
@@ -3807,6 +3974,48 @@ function ModsView({
       active = false;
     };
   }, [catalogOpen, source, loader, projectType, instance?.id, instance?.versionId, submittedQuery, searchRequest, onError]);
+
+  useEffect(() => {
+    if (!pendingModVersion || !instance) {
+      setAvailableModVersions([]);
+      setSelectedModVersion("");
+      return;
+    }
+    let active = true;
+    setLoadingModVersions(true);
+    onClearError();
+    invoke<ModVersion[]>("list_mod_versions", {
+      source: pendingModVersion.source,
+      projectId: pendingModVersion.projectId,
+      minecraftVersion: instance.versionId,
+      loader,
+    })
+      .then((versions) => {
+        if (!active) return;
+        setAvailableModVersions(versions);
+        setSelectedModVersion(versions[0]?.versionId ?? "");
+        if (!versions.length) onError("No hay versiones descargables compatibles con esta instancia.");
+      })
+      .catch((reason: unknown) => {
+        if (active) onError(errorMessage(reason));
+      })
+      .finally(() => {
+        if (active) setLoadingModVersions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pendingModVersion?.projectId, pendingModVersion?.source, instance?.id, instance?.versionId, loader, onClearError, onError]);
+
+  useEffect(() => {
+    const normalizedQuery = query.trim();
+    if (!catalogOpen || normalizedQuery.length === 1 || normalizedQuery === submittedQuery) return;
+    const timer = window.setTimeout(() => {
+      setSubmittedQuery(normalizedQuery);
+      setSearchRequest((request) => request + 1);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [catalogOpen, query, submittedQuery]);
 
   useEffect(() => {
     if (!instance) {
@@ -3933,8 +4142,17 @@ function ModsView({
     setSearchRequest((request) => request + 1);
   }
 
-  async function install(projectId: string) {
+  async function install(projectId: string, selectedVersionId?: string) {
     if (!instance) return;
+    if (projectType === "mod" && selectedVersionId === undefined) {
+      const selectedProject = results.find((result) => result.projectId === projectId);
+      if (!selectedProject) {
+        onError("No se pudo encontrar el mod seleccionado en los resultados.");
+        return;
+      }
+      setPendingModVersion(selectedProject);
+      return;
+    }
     setBusy(true);
     if (projectType === "modpack") onLoaderInstallState(true);
     onClearError();
@@ -3946,6 +4164,7 @@ function ModsView({
           projectId,
           minecraftVersion: instance.versionId,
           loader,
+          versionId: selectedVersionId ?? null,
         });
         setNotice(message);
       } else {
@@ -3960,6 +4179,7 @@ function ModsView({
       }
       setInstalledProjectIds((current) => new Set(current).add(projectId));
       setMods(await invoke<InstalledMod[]>("list_installed_mods", { instanceId: instance.id }));
+      if (projectType === "mod") setPendingModVersion(null);
     } catch (reason) {
       onError(errorMessage(reason));
     } finally {
@@ -4437,7 +4657,7 @@ function ModsView({
             <Search size={16} aria-hidden="true" />
             <input id="mod-query" name="catalog-query" type="search" autoComplete="off" spellCheck={false}
               value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar mods o modpacks…"
-              maxLength={120} disabled={busy || installing} />
+              maxLength={120} disabled={installing} />
           </div>
           <select className="catalog-search-select" aria-label="Catálogo de mods" value={source} onChange={(event) => setSource(event.target.value as "modrinth" | "curseforge")} disabled={busy || installing}>
             <option value="modrinth">Modrinth</option>
@@ -4486,6 +4706,38 @@ function ModsView({
       </section>}
         </div>
       </div>}
+
+      {pendingModVersion && (
+        <div className="confirm-overlay" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !busy) setPendingModVersion(null);
+        }}>
+          <section className="confirm-dialog catalog-target-dialog" role="dialog" aria-modal="true" aria-labelledby="instance-mod-version-title">
+            <div className="catalog-target-icon"><Package size={17} /></div>
+            <h2 id="instance-mod-version-title">Elige la versión del mod</h2>
+            <p>{pendingModVersion.title} · compatible con Minecraft {instance.versionId} y {loader}.</p>
+            <label className="catalog-version-picker">
+              <span>Versión para instalar</span>
+              <select value={selectedModVersion} onChange={(event) => setSelectedModVersion(event.target.value)} disabled={loadingModVersions || busy || !availableModVersions.length}>
+                {loadingModVersions && <option value="">Cargando versiones compatibles…</option>}
+                {!loadingModVersions && !availableModVersions.length && <option value="">No hay versiones compatibles</option>}
+                {availableModVersions.map((version) => (
+                  <option key={version.versionId} value={version.versionId}>
+                    {version.version}{version.publishedAt ? ` · ${formatNewsDate(version.publishedAt)}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {error && <p className="error-message confirm-dialog-error" role="alert">{error}</p>}
+            <div className="confirm-dialog-actions">
+              <button className="secondary-button" type="button" disabled={busy} onClick={() => setPendingModVersion(null)}>Cancelar</button>
+              <button className="create-instance-button" type="button" disabled={loadingModVersions || busy || !selectedModVersion} onClick={() => void install(pendingModVersion.projectId, selectedModVersion)}>
+                {busy ? <span className="spinner" /> : <Download size={14} />}
+                {busy ? "Instalando…" : "Instalar versión"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       <ConfirmDialog
         open={pendingModRemoval !== null}

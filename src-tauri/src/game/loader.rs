@@ -518,6 +518,75 @@ mod tests {
     }
 
     #[test]
+    fn merges_current_minecraft_and_fabric_profile_shape_without_losing_java_requirement() {
+        let base = json!({
+            "id": "26.4.1",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "assetIndex": {
+                "id": "36",
+                "url": "https://example.invalid/36.json",
+                "sha1": "0000000000000000000000000000000000000000"
+            },
+            "downloads": {
+                "client": {
+                    "url": "https://example.invalid/client.jar",
+                    "sha1": "0000000000000000000000000000000000000000",
+                    "size": 1
+                }
+            },
+            "javaVersion": {
+                "component": "java-runtime-epsilon",
+                "majorVersion": 25
+            },
+            "libraries": [],
+            "arguments": {
+                "default-user-jvm": [{
+                    "rules": [{"action": "allow", "os": {"name": "windows"}}],
+                    "value": ["-XX:+UseCompactObjectHeaders"]
+                }],
+                "jvm": ["-cp", "${classpath}"],
+                "game": ["--username", "${auth_player_name}"]
+            }
+        });
+        let profile = json!({
+            "id": "fabric-loader-0.20.1-26.4.1",
+            "inheritsFrom": "26.4.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [],
+            "arguments": {
+                "game": [],
+                "jvm": [
+                    "-XX:+UnlockDiagnosticVMOptions",
+                    "-DFabricMcEmu= net.minecraft.client.main.Main "
+                ]
+            }
+        });
+
+        let merged = merge_profile(base, profile, "fabric-loader-0.20.1-26.4.1").unwrap();
+        let metadata: super::super::manifest::VersionMetadata =
+            serde_json::from_value(merged.clone()).unwrap();
+
+        assert_eq!(
+            metadata.java_version.unwrap().major_version,
+            25,
+            "the loader must retain Mojang's required Java major version"
+        );
+        assert_eq!(
+            metadata.main_class,
+            "net.fabricmc.loader.impl.launch.knot.KnotClient"
+        );
+        assert_eq!(
+            merged["arguments"]["jvm"][3],
+            "-DFabricMcEmu= net.minecraft.client.main.Main "
+        );
+        assert_eq!(
+            merged["arguments"]["default-user-jvm"][0]["value"][0],
+            "-XX:+UseCompactObjectHeaders"
+        );
+    }
+
+    #[test]
     fn rejects_loader_profile_ids_that_could_escape_versions_directory() {
         assert!(valid_version_id("fabric-loader-0.16.0-1.21.1"));
         assert!(!valid_version_id("../outside"));
