@@ -24,8 +24,6 @@ jobs:
             args: ""
           - platform: macos-latest
             args: "--target aarch64-apple-darwin"
-          - platform: macos-latest
-            args: "--target x86_64-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -86,12 +84,54 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const manifest = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            const required = ["windows-x86_64-nsis", "linux-x86_64", "darwin-aarch64-app", "darwin-x86_64-app"];
+            const required = ["windows-x86_64-nsis", "linux-x86_64", "darwin-aarch64-app"];
             const missing = required.filter((platform) => !manifest.platforms?.[platform]?.url || !manifest.platforms[platform].signature);
             if (missing.length) throw new Error(`Missing signed updater platforms: ${missing.join(", ")}`);
             console.log(`Verified updater platforms: ${required.join(", ")}`);
           ' "$RUNNER_TEMP/updater-manifest/latest.json"
           gh release edit "$TAG" --draft=false --repo "$REPOSITORY"
+
+  publish-macos-intel:
+    needs: verify-updater-manifest
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Verify release versions
+        run: |
+          npm ci
+          node scripts/verify-release-version.mjs
+
+      - name: Load public Microsoft OAuth client ID
+        run: |
+          node -e "const fs=require('node:fs'); const match=fs.readFileSync('.env.example','utf8').match(/^VITE_MICROSOFT_CLIENT_ID=(.+)$/m); if(!match) throw new Error('VITE_MICROSOFT_CLIENT_ID is missing from .env.example'); fs.appendFileSync(process.env.GITHUB_ENV, 'VITE_MICROSOFT_CLIENT_ID='+match[1]+'\n');"
+
+      - name: Build and publish Intel macOS bundle
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Aether Launcher ${{ github.ref_name }}
+          releaseBody: "Consulta las notas de versión y descarga el instalador correspondiente a tu sistema."
+          generateReleaseNotes: true
+          releaseDraft: false
+          prerelease: ${{ startsWith(github.ref_name, 'beta-') }}
+          args: "--target x86_64-apple-darwin"
+          uploadUpdaterJson: true
+          uploadUpdaterSignatures: true
 
   publish-beta-channel:
     if: startsWith(github.ref_name, 'beta-')
