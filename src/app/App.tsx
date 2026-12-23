@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion";
+import packageJson from "../../package.json";
 import { ArtemisPet } from "./ArtemisPet";
 import { SkinHead } from "./SkinHead";
 import {
@@ -1346,7 +1347,7 @@ function App() {
             </span>
           </button>
           <div className="sidebar-version">
-            <span className="status-dot" /> AETHER EARLY ACCESS <span>0.1.0</span>
+            <span className="status-dot" /> AETHER EARLY ACCESS <span>{packageJson.version}</span>
           </div>
         </div>
       </aside>
@@ -3255,7 +3256,7 @@ function ProfileView({
                 aria-pressed={skinModel === "classic"}
                 onClick={() => setSkinModel("classic")}
               >
-                <span className="skin-model-silhouette classic" aria-hidden="true"><i /><i /><i /></span>
+                <span className="skin-model-silhouette classic" aria-hidden="true"><i /><i /><i /><i /></span>
                 <span><strong>Classic</strong><small>Brazos anchos</small></span>
                 {skinModel === "classic" && <Check size={15} />}
               </button>
@@ -3265,7 +3266,7 @@ function ProfileView({
                 aria-pressed={skinModel === "slim"}
                 onClick={() => setSkinModel("slim")}
               >
-                <span className="skin-model-silhouette slim" aria-hidden="true"><i /><i /><i /></span>
+                <span className="skin-model-silhouette slim" aria-hidden="true"><i /><i /><i /><i /></span>
                 <span><strong>Slim</strong><small>Brazos finos</small></span>
                 {skinModel === "slim" && <Check size={15} />}
               </button>

@@ -189,7 +189,10 @@ pub async fn saved_accounts(client_id: &str) -> Result<SavedAccounts, String> {
     let active_uuid = secure_store::active_uuid()?;
     let accounts = secure_store::load_all()?
         .into_iter()
-        .map(|session| session.account)
+        .map(|mut session| {
+            normalize_account_textures(&mut session.account);
+            session.account
+        })
         .collect();
 
     match active_result {
@@ -215,9 +218,11 @@ pub async fn saved_accounts(client_id: &str) -> Result<SavedAccounts, String> {
 }
 
 pub async fn switch_account(client_id: &str, uuid: &str) -> Result<PublicAccount, String> {
-    let session = secure_store::load_account(uuid)?
+    let mut session = secure_store::load_account(uuid)?
         .ok_or_else(|| "La cuenta seleccionada ya no está guardada en este equipo.".to_owned())?;
-    let (session, _) = refresh_session_if_needed(client_id, session).await?;
+    normalize_account_textures(&mut session.account);
+    let (mut session, _) = refresh_session_if_needed(client_id, session).await?;
+    normalize_account_textures(&mut session.account);
     secure_store::save(&session)?;
     Ok(session.account)
 }
@@ -425,11 +430,13 @@ pub(crate) async fn launch_credentials(client_id: &str) -> Result<LaunchCredenti
 }
 
 async fn valid_session(client_id: &str) -> Result<Option<StoredSession>, String> {
-    let Some(session) = secure_store::load()? else {
+    let Some(mut session) = secure_store::load()? else {
         return Ok(None);
     };
-    let (session, refreshed) = refresh_session_if_needed(client_id, session).await?;
-    if refreshed {
+    let mut normalized = normalize_account_textures(&mut session.account);
+    let (mut session, refreshed) = refresh_session_if_needed(client_id, session).await?;
+    normalized |= normalize_account_textures(&mut session.account);
+    if refreshed || normalized {
         secure_store::save(&session)?;
     }
     Ok(Some(session))
@@ -597,7 +604,9 @@ fn profile_account(profile: MinecraftProfile) -> PublicAccount {
         .unwrap_or_default()
         .into_iter()
         .find(|skin| skin.state.eq_ignore_ascii_case("ACTIVE"));
-    let skin_url = active_skin.as_ref().map(|skin| skin.url.clone());
+    let skin_url = active_skin
+        .as_ref()
+        .and_then(|skin| normalize_texture_url(&skin.url));
     let skin_variant = active_skin
         .and_then(|skin| skin.variant)
         .map(|variant| variant.to_ascii_lowercase())
@@ -605,11 +614,13 @@ fn profile_account(profile: MinecraftProfile) -> PublicAccount {
     let capes: Vec<PublicCape> = profile
         .capes
         .into_iter()
-        .map(|cape| PublicCape {
-            id: cape.id,
-            url: cape.url,
-            state: cape.state,
-            alias: cape.alias,
+        .filter_map(|cape| {
+            Some(PublicCape {
+                id: cape.id,
+                url: normalize_texture_url(&cape.url)?,
+                state: cape.state,
+                alias: cape.alias,
+            })
         })
         .collect();
     let cape_urls = capes
@@ -617,14 +628,73 @@ fn profile_account(profile: MinecraftProfile) -> PublicAccount {
         .filter(|cape| cape.state.eq_ignore_ascii_case("ACTIVE"))
         .map(|cape| cape.url.clone())
         .collect();
-    PublicAccount {
+    let mut account = PublicAccount {
         username: profile.name,
         uuid: profile.id,
         skin_url,
         skin_variant,
         cape_urls,
         capes,
+    };
+    normalize_account_textures(&mut account);
+    account
+}
+
+fn normalize_account_textures(account: &mut PublicAccount) -> bool {
+    let mut changed = false;
+    if let Some(url) = account.skin_url.take() {
+        let normalized = normalize_texture_url(&url);
+        changed |= normalized.as_deref() != Some(url.as_str());
+        account.skin_url = normalized;
     }
+
+    account
+        .capes
+        .retain_mut(|cape| match normalize_texture_url(&cape.url) {
+            Some(url) => {
+                if url != cape.url {
+                    cape.url = url;
+                    changed = true;
+                }
+                true
+            }
+            None => {
+                changed = true;
+                false
+            }
+        });
+
+    let cape_urls: Vec<String> = account
+        .capes
+        .iter()
+        .filter(|cape| cape.state.eq_ignore_ascii_case("ACTIVE"))
+        .map(|cape| cape.url.clone())
+        .collect();
+    if account.cape_urls != cape_urls {
+        account.cape_urls = cape_urls;
+        changed = true;
+    }
+    changed
+}
+
+fn normalize_texture_url(source_url: &str) -> Option<String> {
+    let mut url = Url::parse(source_url).ok()?;
+    if url.host_str() != Some(TEXTURES_HOST)
+        || url.port().is_some()
+        || url.username() != ""
+        || url.password().is_some()
+        || !url.path().starts_with("/texture/")
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+
+    match url.scheme() {
+        "http" => url.set_scheme("https").ok()?,
+        "https" => {}
+        _ => return None,
+    }
+    Some(url.to_string())
 }
 
 fn validate_skin_png(image: &[u8]) -> Result<(), String> {
@@ -841,8 +911,7 @@ fn internal_error(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        pkce_challenge, profile_account, service_error_message, validate_skin_png,
-        MinecraftProfile,
+        pkce_challenge, profile_account, service_error_message, validate_skin_png, MinecraftProfile,
     };
 
     fn png_header(width: u32, height: u32) -> Vec<u8> {
@@ -858,12 +927,12 @@ mod tests {
             "id": "player-id",
             "name": "Player",
             "skins": [
-                {"url": "https://textures.minecraft.net/skin.png", "state": "ACTIVE", "variant": "SLIM"},
-                {"url": "https://textures.minecraft.net/old.png", "state": "INACTIVE", "variant": "CLASSIC"}
+                {"url": "http://textures.minecraft.net/texture/skin", "state": "ACTIVE", "variant": "SLIM"},
+                {"url": "https://textures.minecraft.net/texture/old", "state": "INACTIVE", "variant": "CLASSIC"}
             ],
             "capes": [
-                {"id": "cape-active", "url": "https://textures.minecraft.net/cape.png", "state": "ACTIVE", "alias": "Migrator"},
-                {"id": "cape-old", "url": "https://textures.minecraft.net/old-cape.png", "state": "INACTIVE", "alias": "Vanilla"}
+                {"id": "cape-active", "url": "http://textures.minecraft.net/texture/cape", "state": "ACTIVE", "alias": "Migrator"},
+                {"id": "cape-old", "url": "https://textures.minecraft.net/texture/old-cape", "state": "INACTIVE", "alias": "Vanilla"}
             ]
         }))
         .unwrap();
@@ -871,12 +940,12 @@ mod tests {
 
         assert_eq!(
             account.skin_url.as_deref(),
-            Some("https://textures.minecraft.net/skin.png")
+            Some("https://textures.minecraft.net/texture/skin")
         );
         assert_eq!(account.skin_variant.as_deref(), Some("slim"));
         assert_eq!(
             account.cape_urls,
-            vec!["https://textures.minecraft.net/cape.png"]
+            vec!["https://textures.minecraft.net/texture/cape"]
         );
         assert_eq!(account.capes.len(), 2);
         assert_eq!(account.capes[0].id, "cape-active");
@@ -927,5 +996,36 @@ mod tests {
         assert!(message.contains("HTTP 429"));
         assert!(message.contains("Espera un poco"));
         assert!(!message.contains("Comprueba la conexión"));
+    }
+
+    #[test]
+    fn normalizes_saved_http_texture_urls_and_discards_untrusted_hosts() {
+        let mut account: super::PublicAccount = serde_json::from_value(serde_json::json!({
+            "username": "Player",
+            "uuid": "player-id",
+            "skinUrl": "http://textures.minecraft.net/texture/skin",
+            "skinVariant": "classic",
+            "capeUrls": ["http://textures.minecraft.net/texture/cape"],
+            "capes": [
+                {"id": "cape", "url": "http://textures.minecraft.net/texture/cape", "state": "ACTIVE"},
+                {"id": "foreign", "url": "https://example.com/texture/not-minecraft", "state": "ACTIVE"}
+            ]
+        }))
+        .unwrap();
+
+        assert!(super::normalize_account_textures(&mut account));
+        assert_eq!(
+            account.skin_url.as_deref(),
+            Some("https://textures.minecraft.net/texture/skin")
+        );
+        assert_eq!(
+            account.cape_urls,
+            vec!["https://textures.minecraft.net/texture/cape"]
+        );
+        assert_eq!(account.capes.len(), 1);
+        assert_eq!(
+            account.capes[0].url,
+            "https://textures.minecraft.net/texture/cape"
+        );
     }
 }

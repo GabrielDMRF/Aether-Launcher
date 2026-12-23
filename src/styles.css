@@ -502,13 +502,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .profile-skin-model small { color: #7e8592; font-size: 8px; }
 .profile-skin-model > svg { color: var(--accent); }
 .skin-model-silhouette { align-items: center; display: flex; height: 31px; justify-content: center; position: relative; width: 28px; }
-.skin-model-silhouette::before { background: #a6adba; border-radius: 2px; content: ""; height: 11px; position: absolute; top: 0; width: 11px; }
-.skin-model-silhouette > i { background: #777f8d; border-radius: 1px; height: 15px; position: absolute; top: 13px; width: 5px; }
-.skin-model-silhouette > i:nth-child(1) { left: 2px; }
-.skin-model-silhouette > i:nth-child(2) { height: 12px; left: 12px; top: 14px; }
-.skin-model-silhouette > i:nth-child(3) { right: 2px; }
-.skin-model-silhouette.classic > i:first-child, .skin-model-silhouette.classic > i:last-child { width: 6px; }
-.skin-model-silhouette.slim > i:first-child, .skin-model-silhouette.slim > i:last-child { width: 3px; }
+.skin-model-silhouette::before { background: #a6adba; border-radius: 2px; content: ""; height: 9px; left: 9px; position: absolute; top: 0; width: 10px; }
+.skin-model-silhouette::after { background: #777f8d; border-radius: 1px; content: ""; height: 10px; left: 10px; position: absolute; top: 10px; width: 8px; }
+.skin-model-silhouette > i { background: #777f8d; border-radius: 1px; height: 10px; position: absolute; top: 10px; width: 4px; }
+.skin-model-silhouette > i:nth-child(1) { left: 4px; }
+.skin-model-silhouette > i:nth-child(2) { right: 4px; }
+.skin-model-silhouette > i:nth-child(3) { height: 10px; left: 8px; top: 20px; }
+.skin-model-silhouette > i:nth-child(4) { height: 10px; right: 8px; top: 20px; }
+.skin-model-silhouette.classic > i:first-child, .skin-model-silhouette.classic > i:nth-child(2) { width: 5px; }
+.skin-model-silhouette.slim > i:first-child, .skin-model-silhouette.slim > i:nth-child(2) { width: 3px; }
 .profile-skin-library, .profile-skin-import { background: #0d1016; border: 1px solid #ffffff10; border-radius: 9px; padding: 14px; }
 .profile-skin-library-heading { align-items: center; display: flex; gap: 10px; justify-content: space-between; }
 .profile-skin-library-heading h4 { color: #e1e4eb; font-size: 11px; margin: 0 0 4px; }

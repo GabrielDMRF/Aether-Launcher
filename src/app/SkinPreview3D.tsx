@@ -74,7 +74,10 @@ export function SkinPreview3D({
 
     const skinModel = model === "slim" ? "slim" : model === "classic" ? "default" : "auto-detect";
     void viewer.loadSkin(skinUrl, { model: skinModel }).catch(() => {
-      if (mounted) setPreviewError("No se pudo cargar la skin actual del perfil.");
+      if (mounted) {
+        viewer.resetSkin();
+        setPreviewError("No se pudo cargar la skin actual del perfil.");
+      }
     });
     return () => {
       mounted = false;
@@ -92,10 +95,14 @@ export function SkinPreview3D({
         mounted = false;
       };
     }
-    void viewer.loadCape(capeUrl, { makeVisible: true }).catch(() => {
-      if (mounted) setPreviewError("No se pudo cargar la capa actual del perfil.");
-    }).then(() => {
+    viewer.playerObject.cape.visible = false;
+    void viewer.loadCape(capeUrl, { makeVisible: true }).then(() => {
       if (mounted) viewer.playerObject.cape.visible = true;
+    }).catch(() => {
+      if (mounted) {
+        viewer.playerObject.cape.visible = false;
+        setPreviewError("No se pudo cargar la capa actual del perfil.");
+      }
     });
     return () => {
       mounted = false;
