@@ -1,0 +1,128 @@
+{
+  "frame_width": 64,
+  "frame_height": 48,
+  "ground_y": 44,
+  "facing": "right",
+  "nota": "Cada PNG es una tira horizontal de frames de 64x48 px con fondo transparente. Espeja en horizontal para mirar a la izquierda.",
+  "animations": {
+    "idle": {
+      "file": "sprites_x1/idle.png",
+      "frames": 8,
+      "fps": 6,
+      "loop": true,
+      "descripcion": "De pie, respirando, parpadeo y cola moviéndose"
+    },
+    "sit": {
+      "file": "sprites_x1/sit.png",
+      "frames": 6,
+      "fps": 5,
+      "loop": true,
+      "descripcion": "Sentada tranquila (pose base para reposo)"
+    },
+    "walk": {
+      "file": "sprites_x1/walk.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true,
+      "descripcion": "Caminar hacia la derecha (espejar para ir a la izquierda)"
+    },
+    "run": {
+      "file": "sprites_x1/run.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": true,
+      "descripcion": "Galope"
+    },
+    "jump": {
+      "file": "sprites_x1/jump.png",
+      "frames": 10,
+      "fps": 12,
+      "loop": false,
+      "descripcion": "Salto completo: agacharse, impulso, aire, caída y aterrizaje (10 frames)"
+    },
+    "eat": {
+      "file": "sprites_x1/eat.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true,
+      "descripcion": "Comiendo de su plato de croquetas"
+    },
+    "drink": {
+      "file": "sprites_x1/drink.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true,
+      "descripcion": "Tomando agua con la lengua"
+    },
+    "sleep": {
+      "file": "sprites_x1/sleep.png",
+      "frames": 8,
+      "fps": 4,
+      "loop": true,
+      "descripcion": "Durmiendo hecha un ovillo en su cama, con Zzz"
+    },
+    "meow": {
+      "file": "sprites_x1/meow.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": false,
+      "descripcion": "Maullando con ondas de sonido"
+    },
+    "play": {
+      "file": "sprites_x1/play.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true,
+      "descripcion": "Jugando con una bola de lana: acecha, golpea y persigue"
+    },
+    "climb": {
+      "file": "sprites_x1/climb.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true,
+      "descripcion": "Trepando por un rascador/árbol (el tronco se desplaza en bucle)"
+    },
+    "groom": {
+      "file": "sprites_x1/groom.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true,
+      "descripcion": "Lamiéndose la pata para asearse"
+    },
+    "happy": {
+      "file": "sprites_x1/happy.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true,
+      "descripcion": "Contenta: ojos felices, cola moviéndose y corazones"
+    },
+    "stretch": {
+      "file": "sprites_x1/stretch.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": false,
+      "descripcion": "Estirándose y bostezando"
+    },
+    "screen_leap": {
+      "file": "sprites_x1/screen_leap.png",
+      "frames": 12,
+      "fps": 10,
+      "loop": false,
+      "descripcion": "ETAPA 1: salta hacia la pantalla, se estampa y clava las garras (12 frames)"
+    },
+    "screen_slide": {
+      "file": "sprites_x1/screen_slide.png",
+      "frames": 12,
+      "fps": 8,
+      "loop": false,
+      "descripcion": "ETAPA 2: se va resbalando por la pantalla dejando arañazos y se cae (12 frames)"
+    },
+    "screen_return": {
+      "file": "sprites_x1/screen_return.png",
+      "frames": 12,
+      "fps": 12,
+      "loop": false,
+      "descripcion": "ETAPA 3: los arañazos se desvanecen y reaparece saltando desde abajo (12 frames)"
+    }
+  }
+}
