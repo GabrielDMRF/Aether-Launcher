@@ -332,8 +332,16 @@ async fn list_mod_versions(
     project_id: String,
     minecraft_version: String,
     loader: Option<String>,
+    project_type: String,
 ) -> Result<Vec<content::ModVersion>, String> {
-    content::list_mod_versions(&source, &project_id, &minecraft_version, loader.as_deref()).await
+    content::list_mod_versions(
+        &source,
+        &project_id,
+        &minecraft_version,
+        loader.as_deref(),
+        &project_type,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -345,6 +353,7 @@ async fn install_mod(
     minecraft_version: String,
     loader: Option<String>,
     version_id: Option<String>,
+    icon_url: Option<String>,
 ) -> Result<String, String> {
     content::install_mod(
         &app,
@@ -354,6 +363,25 @@ async fn install_mod(
         &minecraft_version,
         loader.as_deref(),
         version_id.as_deref(),
+        icon_url.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn install_resource_pack(
+    app: AppHandle,
+    instance_id: String,
+    project_id: String,
+    minecraft_version: String,
+    version_id: String,
+) -> Result<String, String> {
+    content::install_resource_pack(
+        &app,
+        &instance_id,
+        &project_id,
+        &minecraft_version,
+        &version_id,
     )
     .await
 }
@@ -383,6 +411,14 @@ async fn list_installed_mods(
 }
 
 #[tauri::command]
+async fn list_installed_resource_packs(
+    app: AppHandle,
+    instance_id: String,
+) -> Result<Vec<content::InstalledResourcePack>, String> {
+    content::list_installed_resource_packs(&app, &instance_id).await
+}
+
+#[tauri::command]
 async fn set_mod_enabled(
     app: AppHandle,
     instance_id: String,
@@ -395,6 +431,15 @@ async fn set_mod_enabled(
 #[tauri::command]
 async fn remove_mod(app: AppHandle, instance_id: String, filename: String) -> Result<(), String> {
     content::remove_mod(&app, &instance_id, &filename).await
+}
+
+#[tauri::command]
+async fn remove_resource_pack(
+    app: AppHandle,
+    instance_id: String,
+    filename: String,
+) -> Result<(), String> {
+    content::remove_resource_pack(&app, &instance_id, &filename).await
 }
 
 #[tauri::command]
@@ -506,11 +551,14 @@ pub fn run() {
             search_mods,
             list_mod_versions,
             install_mod,
+            install_resource_pack,
             update_installed_mods,
             install_modpack,
             list_installed_mods,
+            list_installed_resource_packs,
             set_mod_enabled,
             remove_mod,
+            remove_resource_pack,
             is_instance_installed,
             install_instance,
             launch_instance,

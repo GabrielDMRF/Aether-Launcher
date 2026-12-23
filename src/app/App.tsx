@@ -22,6 +22,7 @@ import {
   ExternalLink,
   FolderOpen,
   Gamepad2,
+  Image as ImageIcon,
   LayoutGrid,
   LogOut,
   MoreHorizontal,
@@ -32,7 +33,6 @@ import {
   Palette,
   Pencil,
   Plus,
-  Power,
   RefreshCw,
   Search,
   Settings2,
@@ -151,12 +151,14 @@ type InstanceForm = {
   coverPreviewUrl?: string;
   coverAccent?: string;
   openCatalogAfterCreate?: boolean;
-  catalogProjectType?: "mod" | "modpack";
+  catalogProjectType?: CatalogProjectType;
   catalogSource?: "modrinth" | "curseforge";
 };
 
 type InstanceModalTab = "new" | "import" | "catalog";
 type InstanceCreateRequest = { id: number; tab: InstanceModalTab };
+type CatalogProjectType = "mod" | "modpack" | "resourcepack";
+type InstanceDetailTarget = "logs" | "loader";
 
 const instanceLoaderChoices: Array<{ id: InstanceLoader; name: string; description: string }> = [
   { id: "vanilla", name: "Vanilla", description: "Minecraft sin modificaciones." },
@@ -201,6 +203,11 @@ type ModVersion = {
 type InstalledMod = {
   filename: string;
   enabled: boolean;
+  iconUrl: string | null;
+};
+
+type InstalledResourcePack = {
+  filename: string;
 };
 
 type LoaderVersion = {
@@ -500,11 +507,17 @@ function App() {
   const [catalogTarget, setCatalogTarget] = useState<{
     instanceId: string;
     loader: InstanceLoader;
-    projectType: "mod" | "modpack";
+    projectType: CatalogProjectType;
     source: "modrinth" | "curseforge";
   } | null>(null);
   const [instanceCreateRequest, setInstanceCreateRequest] = useState<InstanceCreateRequest | null>(null);
   const instanceCreateSequenceRef = useRef(0);
+  const [instanceDetailRequest, setInstanceDetailRequest] = useState<{
+    id: number;
+    instanceId: string;
+    target: InstanceDetailTarget;
+  } | null>(null);
+  const instanceDetailSequenceRef = useRef(0);
   const [activeView, setActiveView] = useState<ActiveView>("play");
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel>(() =>
     window.localStorage.getItem("aether.update-channel") === "beta" ? "beta" : "stable",
@@ -552,6 +565,7 @@ function App() {
   const [running, setRunning] = useState(false);
   const [startingInstanceId, setStartingInstanceId] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
+  const [logsInstanceId, setLogsInstanceId] = useState<string | null>(null);
   const [skinUploading, setSkinUploading] = useState(false);
   const [skinError, setSkinError] = useState<string | null>(null);
   const activeInstance = instances.find((instance) => instance.id === selectedInstanceId) ?? null;
@@ -572,6 +586,20 @@ function App() {
     instanceCreateSequenceRef.current += 1;
     setInstanceCreateRequest({ id: instanceCreateSequenceRef.current, tab });
     navigateToView("instances");
+  }
+
+  function openInstanceDetails(target: InstanceDetailTarget, instanceId: string) {
+    const instance = instances.find((entry) => entry.id === instanceId);
+    if (!instance) return;
+    setSelectedInstanceId(instance.id);
+    setSelectedVersion(instance.versionId);
+    instanceDetailSequenceRef.current += 1;
+    setInstanceDetailRequest({
+      id: instanceDetailSequenceRef.current,
+      instanceId: instance.id,
+      target,
+    });
+    navigateToView("instance");
   }
 
   function clearInstanceCreateRequest(id: number) {
@@ -1148,6 +1176,7 @@ function App() {
     setRunning(true);
     setError(null);
     setLogs([]);
+    setLogsInstanceId(instanceId);
     try {
       await invoke("launch_instance", { instanceId, clientId });
       setRunning(true);
@@ -1271,28 +1300,6 @@ function App() {
     } catch (reason) {
       setError(errorMessage(reason));
       throw reason;
-    }
-  }
-
-  async function changeInstanceVersion(versionId: string) {
-    const active = instances.find((instance) => instance.id === selectedInstanceId);
-    if (!active) return;
-    setSavingInstance(true);
-    try {
-      const updated = await invoke<GameInstance>("update_instance", {
-        instanceId: active.id,
-        name: active.name,
-        versionId,
-        ramMb: active.ramMb,
-        jvmArgs: active.jvmArgs,
-        coverId: active.coverId,
-      });
-      setInstances((current) => current.map((item) => item.id === updated.id ? updated : item));
-      setSelectedVersion(updated.versionId);
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setSavingInstance(false);
     }
   }
 
@@ -1518,24 +1525,20 @@ function App() {
               <div className="play-hero-top">
                 <div className="play-hero-badges">
                   {activeInstance ? (
-                    <div className="play-hero-version">
-                      <AppSelect
-                        className="play-version-select"
-                        ariaLabel="Cambiar versión de Minecraft"
-                        value={selectedVersion}
-                        options={versions.map((version) => ({
-                          value: version.id,
-                          label: version.id,
-                          detail: version.versionType === "release" ? "Lanzamiento" : version.versionType,
-                        }))}
-                        disabled={versionsLoading || installing || launching || running || savingInstance}
-                        onChange={(version) => void changeInstanceVersion(version)}
-                      />
-                    </div>
+                    <button
+                      className="play-loader-badge"
+                      type="button"
+                      onClick={() => openInstanceDetails("loader", activeInstance.id)}
+                      disabled={installing || launching || running || savingInstance}
+                      title="Cambiar loader en los ajustes de la instancia"
+                    >
+                      <Package size={13} aria-hidden="true" />
+                      <span>{displayLoaderName(activeInstance.loader).toUpperCase()}</span>
+                      <Pencil size={11} aria-hidden="true" />
+                    </button>
                   ) : (
                     <span>SIN INSTANCIA</span>
                   )}
-                  <span>{activeInstance ? activeInstance.loader?.toUpperCase() ?? "VANILLA" : "SIN LOADER"}</span>
                 </div>
               </div>
               <div className="play-hero-bottom">
@@ -1680,11 +1683,13 @@ function App() {
             </div>
           </motion.section>
 
-          {(running || logs.length > 0) && (
-            <details className="console-panel play-console" open={running}>
-              <summary><Terminal size={14} /> Consola del juego <span>{running ? "EN VIVO" : "ÚLTIMA SESIÓN"}</span></summary>
-              <pre>{logs.slice(-8).join("\n") || "Esperando salida de Minecraft…"}</pre>
-            </details>
+          {activeInstance && logsInstanceId === activeInstance.id && (running || logs.length > 0) && (
+            <div className="play-log-link-row">
+              <span>{running ? "Minecraft está ejecutándose" : "Hay registros de la última sesión"}</span>
+              <button type="button" className="secondary-button" onClick={() => openInstanceDetails("logs", activeInstance.id)}>
+                <Terminal size={14} /> Ver logs
+              </button>
+            </div>
           )}
           {error && <p className="error-message play-error" role="alert">{error}</p>}
           <PlayLatestNews onOpenNews={() => navigateToView("news")} />
@@ -1727,7 +1732,9 @@ function App() {
               saving={savingInstance}
               installed={installed}
               launching={launching}
-              running={running}
+              running={running && logsInstanceId === activeInstance?.id}
+              logs={logsInstanceId === activeInstance?.id ? logs : []}
+              logsRequest={instanceDetailRequest}
               onLaunch={launchGame}
               onInstall={installGame}
               onOpenFolder={openInstanceFolder}
@@ -2220,7 +2227,7 @@ function ExploreView({
   onCreateInstance: (tab: InstanceModalTab) => void;
 }) {
   const [source, setSource] = useState<ExploreSource>("modrinth");
-  const [projectType, setProjectType] = useState<"mod" | "modpack">("mod");
+  const [projectType, setProjectType] = useState<CatalogProjectType>("mod");
   const [instanceId, setInstanceId] = useState(selectedInstanceId);
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -2238,14 +2245,15 @@ function ExploreView({
   const [installError, setInstallError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const instance = instances.find((entry) => entry.id === instanceId) ?? instances[0] ?? null;
-  const compatibleInstances = instance?.loader
-    ? instances.filter((entry) => entry.versionId === instance.versionId && entry.loader === instance.loader)
-    : [];
+  const compatibleInstances = instances.filter((entry) =>
+    entry.versionId === instance?.versionId
+    && (projectType === "resourcepack" || Boolean(instance?.loader && entry.loader === instance.loader)),
+  );
   const installTarget = compatibleInstances.find((entry) => entry.id === installTargetId) ?? null;
-  const canInstall = Boolean(instance?.loader && compatibleInstances.length);
+  const canInstall = compatibleInstances.length > 0;
 
   useEffect(() => {
-    if (!pendingInstall || projectType !== "mod" || !installTarget) {
+    if (!pendingInstall || !["mod", "resourcepack"].includes(projectType) || !installTarget) {
       setModVersions([]);
       setSelectedModVersionId("");
       return;
@@ -2257,7 +2265,8 @@ function ExploreView({
       source: pendingInstall.source,
       projectId: pendingInstall.projectId,
       minecraftVersion: installTarget.versionId,
-      loader: installTarget.loader,
+      loader: projectType === "resourcepack" ? null : installTarget.loader,
+      projectType,
     })
       .then((versions) => {
         if (!active) return;
@@ -2275,6 +2284,10 @@ function ExploreView({
       active = false;
     };
   }, [pendingInstall?.projectId, pendingInstall?.source, projectType, installTarget?.id, installTarget?.versionId, installTarget?.loader]);
+
+  useEffect(() => {
+    if (projectType === "resourcepack" && source !== "modrinth") setSource("modrinth");
+  }, [projectType, source]);
 
   useEffect(() => {
     if (!instances.length) {
@@ -2295,7 +2308,9 @@ function ExploreView({
       return;
     }
     let active = true;
-    const sources: Array<"modrinth" | "curseforge"> = source === "all"
+    const sources: Array<"modrinth" | "curseforge"> = projectType === "resourcepack"
+      ? ["modrinth"]
+      : source === "all"
       ? ["modrinth", "curseforge"]
       : [source];
     setResults([]);
@@ -2310,7 +2325,7 @@ function ExploreView({
       source: provider,
       query: submittedQuery,
       minecraftVersion: instance.versionId,
-      loader: instance.loader,
+      loader: projectType === "resourcepack" ? null : instance.loader,
       projectType,
     }))).then((responses) => {
       if (!active) return;
@@ -2377,6 +2392,15 @@ function ExploreView({
         onInstanceUpdated(result.instance);
         onSelectInstance(result.instance);
         setNotice(`Modpack instalado en ${result.instance.name}: ${result.installedFiles} archivos.`);
+      } else if (projectType === "resourcepack") {
+        const message = await invoke<string>("install_resource_pack", {
+          instanceId: installTarget.id,
+          projectId: pendingInstall.projectId,
+          minecraftVersion: installTarget.versionId,
+          versionId: selectedModVersionId,
+        });
+        onSelectInstance(installTarget);
+        setNotice(message);
       } else {
         const message = await invoke<string>("install_mod", {
           instanceId: installTarget.id,
@@ -2385,6 +2409,7 @@ function ExploreView({
           minecraftVersion: installTarget.versionId,
           loader: installTarget.loader,
           versionId: selectedModVersionId,
+          iconUrl: pendingInstall.iconUrl,
         });
         onSelectInstance(installTarget);
         setNotice(message);
@@ -2421,7 +2446,7 @@ function ExploreView({
         <>
           <section className="explore-controls account-card" aria-label="Filtros del catálogo">
             <div className="explore-target-row">
-              <div className="explore-target-icon"><Gamepad2 size={18} /></div>
+              <div className="explore-target-icon">{projectType === "resourcepack" ? <ImageIcon size={18} /> : <Gamepad2 size={18} />}</div>
               <div className="explore-instance-select">
                 <span>Explorar para</span>
                 <AppSelect
@@ -2451,11 +2476,10 @@ function ExploreView({
             </div>
             <div className="explore-filter-row">
               <div className="explore-source-toggle" role="group" aria-label="Fuente del catálogo">
-                {([
-                  ["all", "Todos"],
-                  ["modrinth", "Modrinth"],
-                  ["curseforge", "CurseForge"],
-                ] as const).map(([value, label]) => (
+                {(projectType === "resourcepack"
+                  ? ([["modrinth", "Modrinth"]] as const)
+                  : ([["all", "Todos"], ["modrinth", "Modrinth"], ["curseforge", "CurseForge"]] as const)
+                ).map(([value, label]) => (
                   <button className={source === value ? "active" : ""} type="button" key={value} onClick={() => setSource(value)} aria-pressed={source === value} disabled={loading || installing}>
                     {label}
                   </button>
@@ -2464,19 +2488,20 @@ function ExploreView({
               <div className="explore-kind-toggle" role="group" aria-label="Tipo de contenido">
                 <button className={projectType === "mod" ? "active" : ""} type="button" onClick={() => setProjectType("mod")} aria-pressed={projectType === "mod"} disabled={loading || installing}><Package size={14} /> Mods</button>
                 <button className={projectType === "modpack" ? "active" : ""} type="button" onClick={() => setProjectType("modpack")} aria-pressed={projectType === "modpack"} disabled={loading || installing}><LayoutGrid size={14} /> Modpacks</button>
+                <button className={projectType === "resourcepack" ? "active" : ""} type="button" onClick={() => setProjectType("resourcepack")} aria-pressed={projectType === "resourcepack"} disabled={loading || installing}><ImageIcon size={14} /> Resource packs</button>
               </div>
             </div>
             <form className="mod-search-form explore-search-form" onSubmit={submitSearch}>
-              <label className="sr-only" htmlFor="explore-query">Buscar mods o modpacks</label>
+              <label className="sr-only" htmlFor="explore-query">Buscar contenido de Minecraft</label>
               <div className="catalog-search-field">
                 <Search size={16} aria-hidden="true" />
-                <input id="explore-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Buscar ${projectType === "modpack" ? "modpacks" : "mods"}…`} maxLength={120} disabled={installing} />
+                <input id="explore-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Buscar ${projectType === "modpack" ? "modpacks" : projectType === "resourcepack" ? "resource packs" : "mods"}…`} maxLength={120} disabled={installing} />
               </div>
               <button className="catalog-search-button" type="submit" disabled={loading || installing || query.trim().length === 1}>
                 {loading ? <span className="spinner" /> : <Search size={16} />} <span>{loading ? "Buscando…" : "Buscar"}</span>
               </button>
             </form>
-            {!instance?.loader && <p className="catalog-compatibility-note" role="status">Puedes explorar esta versión, pero necesitas Fabric, Forge, NeoForge o Quilt para instalar mods y modpacks.</p>}
+            {!instance?.loader && projectType !== "resourcepack" && <p className="catalog-compatibility-note" role="status">Puedes explorar esta versión, pero necesitas Fabric, Forge, NeoForge o Quilt para instalar mods y modpacks.</p>}
           </section>
 
           {curseForgeKeyRequired && (
@@ -2500,9 +2525,9 @@ function ExploreView({
             </div>
           )}
 
-          <section className="explore-results" aria-label={projectType === "modpack" ? "Modpacks encontrados" : "Mods encontrados"} aria-live="polite">
+          <section className="explore-results" aria-label={projectType === "modpack" ? "Modpacks encontrados" : projectType === "resourcepack" ? "Resource packs encontrados" : "Mods encontrados"} aria-live="polite">
             <div className="explore-results-heading">
-              <div><span className="eyebrow"><span className="eyebrow-line" /> {projectType === "modpack" ? "MODPACKS" : "MODS"}</span><h2>{submittedQuery ? `Resultados para “${submittedQuery}”` : projectType === "modpack" ? "Modpacks destacados" : "Mods populares"}</h2></div>
+              <div><span className="eyebrow"><span className="eyebrow-line" /> {projectType === "modpack" ? "MODPACKS" : projectType === "resourcepack" ? "RESOURCE PACKS" : "MODS"}</span><h2>{submittedQuery ? `Resultados para “${submittedQuery}”` : projectType === "modpack" ? "Modpacks destacados" : projectType === "resourcepack" ? "Resource packs populares" : "Mods populares"}</h2></div>
               <span>{loading ? "Cargando…" : `${results.length} resultados`}</span>
             </div>
             <AnimatePresence mode="wait" initial={false}>
@@ -2542,13 +2567,15 @@ function ExploreView({
                     <div className="explore-result-copy">
                       <h3 title={result.title}>{result.title}</h3>
                       <p>{result.description || "Sin descripción disponible."}</p>
-                      <div className="explore-result-meta"><span>{result.downloads.toLocaleString()} descargas</span><span>{instance?.versionId} · {instance?.loader ?? "Loader requerido"}</span></div>
+                      <div className="explore-result-meta"><span>{result.downloads.toLocaleString()} descargas</span><span>
+                        {instance?.versionId} · {projectType === "resourcepack" ? "sin loader" : instance?.loader ?? "loader requerido"}
+                      </span></div>
                     </div>
                     <button
                       className="explore-install-button"
                       type="button"
                       disabled={!canInstall || installing || loading}
-                      title={canInstall ? "Elegir una instancia compatible" : "Selecciona una instancia con loader para instalar"}
+                      title={canInstall ? "Elegir una instancia compatible" : projectType === "resourcepack" ? "No hay una instancia con esta versión de Minecraft" : "Selecciona una instancia con loader para instalar"}
                       onClick={() => {
                         setPendingInstall(result);
                         setInstallTargetId(instance?.id ?? compatibleInstances[0]?.id ?? "");
@@ -2582,7 +2609,7 @@ function ExploreView({
           <section className="confirm-dialog catalog-target-dialog" role="dialog" aria-modal="true" aria-labelledby="catalog-target-title">
             <div className="catalog-target-icon"><Download size={17} /></div>
             <h2 id="catalog-target-title">¿En qué instancia lo instalamos?</h2>
-            <p>{pendingInstall.title} se instalará solo en la instancia que selecciones. Se muestran únicamente las compatibles con {instance?.versionId} y {instance?.loader}.</p>
+            <p>{pendingInstall.title} se instalará solo en la instancia que selecciones. Se muestran únicamente las compatibles con Minecraft {instance?.versionId}{projectType === "resourcepack" ? "." : ` y ${instance?.loader}.`}</p>
             <div className="catalog-target-list" role="group" aria-label="Instancias compatibles">
               {compatibleInstances.map((candidate) => (
                 <button className={installTargetId === candidate.id ? "selected" : ""} type="button" key={candidate.id} onClick={() => setInstallTargetId(candidate.id)} aria-pressed={installTargetId === candidate.id}>
@@ -2591,9 +2618,9 @@ function ExploreView({
                 </button>
               ))}
             </div>
-            {projectType === "mod" && (
+            {(projectType === "mod" || projectType === "resourcepack") && (
               <label className="catalog-version-picker">
-                <span>Versión del mod</span>
+                <span>{projectType === "resourcepack" ? "Versión del resource pack" : "Versión del mod"}</span>
                 <select
                   value={selectedModVersionId}
                   onChange={(event) => setSelectedModVersionId(event.target.value)}
@@ -2612,7 +2639,7 @@ function ExploreView({
             {installError && <p className="error-message confirm-dialog-error" role="alert">{installError}</p>}
             <div className="confirm-dialog-actions">
               <button className="secondary-button" type="button" disabled={Boolean(installingProjectId)} onClick={() => setPendingInstall(null)}>Cancelar</button>
-              <button className="create-instance-button" type="button" disabled={!installTarget || Boolean(installingProjectId) || modVersionsLoading || (projectType === "mod" && !selectedModVersionId)} onClick={() => void installSelected()}>
+              <button className="create-instance-button" type="button" disabled={!installTarget || Boolean(installingProjectId) || modVersionsLoading || (projectType !== "modpack" && !selectedModVersionId)} onClick={() => void installSelected()}>
                 {installingProjectId ? <span className="spinner" /> : <Download size={14} />}
                 {installingProjectId ? "Instalando…" : projectType === "modpack" ? "Importar aquí" : "Instalar aquí"}
               </button>
@@ -3839,6 +3866,8 @@ function ProfileView({
 
 function ModsView({
   instance,
+  logs,
+  logsRequest,
   onOpenInstances,
 
   onDeleteInstance,
@@ -3864,6 +3893,12 @@ function ModsView({
   onCatalogOpened,
 }: {
   instance: GameInstance | null;
+  logs: string[];
+  logsRequest: {
+    id: number;
+    instanceId: string;
+    target: InstanceDetailTarget;
+  } | null;
   onOpenInstances: () => void;
 
   onDeleteInstance: (instance: GameInstance) => Promise<void>;
@@ -3888,19 +3923,20 @@ function ModsView({
   openCatalogForInstance: {
     instanceId: string;
     loader: InstanceLoader;
-    projectType: "mod" | "modpack";
+    projectType: CatalogProjectType;
     source: "modrinth" | "curseforge";
   } | null;
   onCatalogOpened: (instanceId: string) => void;
 }) {
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
-  const [projectType, setProjectType] = useState<"mod" | "modpack">("mod");
+  const [projectType, setProjectType] = useState<CatalogProjectType>("mod");
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [searchRequest, setSearchRequest] = useState(0);
   const [loader, setLoader] = useState(instance?.loader ?? "vanilla");
   const [results, setResults] = useState<ModSearchResult[]>([]);
   const [mods, setMods] = useState<InstalledMod[]>([]);
+  const [resourcePacks, setResourcePacks] = useState<InstalledResourcePack[]>([]);
   const [installedProjectIds, setInstalledProjectIds] = useState<Set<string>>(() => new Set());
   const [loaderVersions, setLoaderVersions] = useState<LoaderVersion[]>([]);
   const [selectedLoaderVersion, setSelectedLoaderVersion] = useState("");
@@ -3908,10 +3944,11 @@ function ModsView({
   const [busy, setBusy] = useState(false);
   const [searched, setSearched] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<"summary" | "mods" | "screenshots" | "settings">("summary");
+  const [detailTab, setDetailTab] = useState<"summary" | "mods" | "screenshots" | "settings" | "logs">("summary");
   const [settingsSection, setSettingsSection] = useState<"general" | "java" | "loader" | "advanced">("general");
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [pendingModRemoval, setPendingModRemoval] = useState<string | null>(null);
+  const [pendingResourcePackRemoval, setPendingResourcePackRemoval] = useState<string | null>(null);
   const [pendingModVersion, setPendingModVersion] = useState<ModSearchResult | null>(null);
   const [availableModVersions, setAvailableModVersions] = useState<ModVersion[]>([]);
   const [selectedModVersion, setSelectedModVersion] = useState("");
@@ -3929,6 +3966,7 @@ function ModsView({
   const [coverImageBase64, setCoverImageBase64] = useState<string | undefined>();
   const [instanceCoverAccent, setInstanceCoverAccent] = useState(instance?.coverAccent ?? undefined);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState(() => instance ? instanceCoverUrl(instance) : undefined);
+  const logsPanelRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
     setResults([]);
@@ -3947,7 +3985,7 @@ function ModsView({
       source,
       query: submittedQuery,
       minecraftVersion: instance.versionId,
-      loader,
+      loader: projectType === "resourcepack" ? null : loader,
       projectType,
     })
       .then((found) => {
@@ -3976,7 +4014,11 @@ function ModsView({
   }, [catalogOpen, source, loader, projectType, instance?.id, instance?.versionId, submittedQuery, searchRequest, onError]);
 
   useEffect(() => {
-    if (!pendingModVersion || !instance) {
+    if (projectType === "resourcepack" && source !== "modrinth") setSource("modrinth");
+  }, [projectType, source]);
+
+  useEffect(() => {
+    if (!pendingModVersion || !instance || !["mod", "resourcepack"].includes(projectType)) {
       setAvailableModVersions([]);
       setSelectedModVersion("");
       return;
@@ -3988,7 +4030,8 @@ function ModsView({
       source: pendingModVersion.source,
       projectId: pendingModVersion.projectId,
       minecraftVersion: instance.versionId,
-      loader,
+      loader: projectType === "resourcepack" ? null : loader,
+      projectType,
     })
       .then((versions) => {
         if (!active) return;
@@ -4005,7 +4048,7 @@ function ModsView({
     return () => {
       active = false;
     };
-  }, [pendingModVersion?.projectId, pendingModVersion?.source, instance?.id, instance?.versionId, loader, onClearError, onError]);
+  }, [pendingModVersion?.projectId, pendingModVersion?.source, instance?.id, instance?.versionId, loader, projectType, onClearError, onError]);
 
   useEffect(() => {
     const normalizedQuery = query.trim();
@@ -4020,12 +4063,28 @@ function ModsView({
   useEffect(() => {
     if (!instance) {
       setMods([]);
+      setResourcePacks([]);
       return;
     }
     let active = true;
     invoke<InstalledMod[]>("list_installed_mods", { instanceId: instance.id })
       .then((availableMods) => {
         if (active) setMods(availableMods);
+      })
+      .catch((reason: unknown) => {
+        if (active) onError(errorMessage(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [instance?.id, onError]);
+
+  useEffect(() => {
+    if (!instance) return;
+    let active = true;
+    invoke<InstalledResourcePack[]>("list_installed_resource_packs", { instanceId: instance.id })
+      .then((packs) => {
+        if (active) setResourcePacks(packs);
       })
       .catch((reason: unknown) => {
         if (active) onError(errorMessage(reason));
@@ -4069,6 +4128,22 @@ function ModsView({
     setSettingsSection("general");
     setCatalogOpen(false);
   }, [instance?.id]);
+
+  useEffect(() => {
+    if (!instance || logsRequest?.instanceId !== instance.id) return;
+    if (logsRequest.target === "logs") {
+      setDetailTab("logs");
+    } else {
+      setDetailTab("settings");
+      setSettingsSection("loader");
+    }
+  }, [instance?.id, logsRequest?.id, logsRequest?.instanceId, logsRequest?.target]);
+
+  useEffect(() => {
+    if (detailTab === "logs" && logsPanelRef.current) {
+      logsPanelRef.current.scrollTop = logsPanelRef.current.scrollHeight;
+    }
+  }, [detailTab, logs]);
 
   useEffect(() => {
     if (!instance) {
@@ -4144,10 +4219,10 @@ function ModsView({
 
   async function install(projectId: string, selectedVersionId?: string) {
     if (!instance) return;
-    if (projectType === "mod" && selectedVersionId === undefined) {
+    if ((projectType === "mod" || projectType === "resourcepack") && !selectedVersionId) {
       const selectedProject = results.find((result) => result.projectId === projectId);
       if (!selectedProject) {
-        onError("No se pudo encontrar el mod seleccionado en los resultados.");
+        onError("No se pudo encontrar el contenido seleccionado en los resultados.");
         return;
       }
       setPendingModVersion(selectedProject);
@@ -4165,8 +4240,18 @@ function ModsView({
           minecraftVersion: instance.versionId,
           loader,
           versionId: selectedVersionId ?? null,
+          iconUrl: results.find((result) => result.projectId === projectId)?.iconUrl ?? null,
         });
         setNotice(message);
+      } else if (projectType === "resourcepack") {
+        const message = await invoke<string>("install_resource_pack", {
+          instanceId: instance.id,
+          projectId,
+          minecraftVersion: instance.versionId,
+          versionId: selectedVersionId,
+        });
+        setNotice(message);
+        setResourcePacks(await invoke<InstalledResourcePack[]>("list_installed_resource_packs", { instanceId: instance.id }));
       } else {
         const result = await invoke<{ instance: GameInstance; installedFiles: number }>("install_modpack", {
           instanceId: instance.id,
@@ -4178,8 +4263,10 @@ function ModsView({
         setNotice(`Modpack importado: ${result.installedFiles} archivos de cliente.`);
       }
       setInstalledProjectIds((current) => new Set(current).add(projectId));
-      setMods(await invoke<InstalledMod[]>("list_installed_mods", { instanceId: instance.id }));
-      if (projectType === "mod") setPendingModVersion(null);
+      if (projectType !== "resourcepack") {
+        setMods(await invoke<InstalledMod[]>("list_installed_mods", { instanceId: instance.id }));
+      }
+      if (projectType === "mod" || projectType === "resourcepack") setPendingModVersion(null);
     } catch (reason) {
       onError(errorMessage(reason));
     } finally {
@@ -4257,6 +4344,22 @@ function ModsView({
       ));
     } catch (reason) {
       onError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeResourcePack(filename: string) {
+    if (!instance) return;
+    setBusy(true);
+    onClearError();
+    try {
+      await invoke("remove_resource_pack", { instanceId: instance.id, filename });
+      setResourcePacks((current) => current.filter((pack) => pack.filename !== filename));
+      setPendingResourcePackRemoval(null);
+    } catch (reason) {
+      onError(errorMessage(reason));
+      throw reason;
     } finally {
       setBusy(false);
     }
@@ -4345,7 +4448,7 @@ function ModsView({
         <div className="instance-detail-cover" style={instanceCoverStyle(instance)} aria-hidden="true" />
         <div className="instance-detail-title">
           <span className={`instance-detail-cover-tile cover-${instance.coverId}`} style={instanceCoverStyle(instance)} aria-hidden="true">
-            <Gamepad2 size={24} />
+            {instance.coverId !== "custom" && <Package size={23} />}
           </span>
           <h1 id="instance-detail-title">
             <strong>{instance.name}</strong>
@@ -4395,6 +4498,7 @@ function ModsView({
           ["mods", "Mods", <Package size={15} />],
           ["screenshots", "Capturas", <Camera size={15} />],
           ["settings", "Ajustes", <Settings2 size={15} />],
+          ["logs", "Logs", <Terminal size={15} />],
         ] as const).map(([tab, label, icon]) => (
           <button
             key={tab}
@@ -4429,12 +4533,13 @@ function ModsView({
             </span>
           </div>
           <div className="instance-summary-stats">
-            <div><span>Tiempo jugado</span><strong>{formatPlayTime(instance.playedSeconds)}</strong></div>
-            <div><span>Última sesión</span><strong>{lastSessionAt ? new Date(lastSessionAt).toLocaleString() : "Sin sesiones registradas"}</strong></div>
-            <div><span>Mods instalados</span><strong>{mods.length}</strong></div>
+              <div><span><Clock3 size={13} /> Tiempo jugado</span><strong>{formatPlayTime(instance.playedSeconds)}</strong></div>
+              <div><span><RefreshCw size={13} /> Última sesión</span><strong>{lastSessionAt ? new Date(lastSessionAt).toLocaleString() : "Sin sesiones registradas"}</strong></div>
+              <div><span><Package size={13} /> Mods instalados</span><strong>{mods.length}</strong></div>
           </div>
           <div className="instance-summary-quick-links">
             <button className="secondary-button" type="button" onClick={() => setDetailTab("mods")}><Package size={14} /> Ver mods</button>
+            <button className="secondary-button" type="button" onClick={() => setDetailTab("logs")}><Terminal size={14} /> Ver logs</button>
             <button className="secondary-button" type="button" onClick={() => { setSettingsSection("general"); setDetailTab("settings"); }}><Settings2 size={14} /> Ajustes</button>
           </div>
         </section>
@@ -4596,76 +4701,140 @@ function ModsView({
         <ScreenshotsView instance={instance} />
       </div>}
 
+      {detailTab === "logs" && <div id="instance-panel-logs" role="tabpanel" aria-labelledby="instance-tab-logs" className="instance-tab-panel">
+        <section className="account-card instance-logs-card" aria-label="Consola del juego">
+          <div className="section-heading">
+            <div className="heading-icon"><Terminal size={17} /></div>
+            <div><h3>Consola y logs</h3><p>{running ? "Salida en vivo de Minecraft." : "Salida de la última sesión de Minecraft."}</p></div>
+            <span className={running ? "instance-ready-badge" : "instance-not-ready-badge"}><span />{running ? "EN VIVO" : "ÚLTIMA SESIÓN"}</span>
+          </div>
+          <pre className="instance-log-output" ref={logsPanelRef} aria-live="polite">
+            {logs.length ? logs.slice(-300).join("\n") : "Todavía no hay registros de esta sesión."}
+          </pre>
+        </section>
+      </div>}
+
       {detailTab === "mods" && <div id="instance-panel-mods" role="tabpanel" aria-labelledby="instance-tab-mods" className="instance-tab-panel">
         <div className={catalogOpen ? "instance-mods-layout with-catalog" : "instance-mods-layout"}>
         <div className="instance-mods-main">
-        <section className="account-card installed-mods" aria-label="Mods instalados">
-          <div className="section-heading">
-            <div className="heading-icon"><Package size={17} /></div>
-            <div><h3>Mods de la instancia</h3><p>{`${mods.length} archivo(s) · carpeta aislada`}</p></div>
-            {instance.loader
-              ? <button className="catalog-open-button" type="button" onClick={() => setCatalogOpen(true)} disabled={catalogOpen || busy || installing}>
-                <Plus size={14} /> Añadir mods
-              </button>
-              : <button className="catalog-open-button" type="button" onClick={() => { setSettingsSection("loader"); setDetailTab("settings"); }}>
-                <Package size={14} /> Elegir un loader
-              </button>}
-            <button className="quiet-button" type="button" disabled={!mods.length || busy || installing} onClick={() => void updateMods()}>
-              <RefreshCw size={14} /> Actualizar
-            </button>
+          <div className="instance-content-type-switch" role="tablist" aria-label="Tipo de contenido">
+            <button type="button" role="tab" aria-selected={projectType === "mod"} className={projectType === "mod" ? "active" : ""}
+              onClick={() => setProjectType("mod")} disabled={busy || installing}><Package size={14} /> Mods</button>
+            <button type="button" role="tab" aria-selected={projectType === "resourcepack"} className={projectType === "resourcepack" ? "active" : ""}
+              onClick={() => setProjectType("resourcepack")} disabled={busy || installing}><ImageIcon size={14} /> Resource packs</button>
+            {projectType === "modpack" && (
+              <button type="button" role="tab" aria-selected className="active"><LayoutGrid size={14} /> Modpacks</button>
+            )}
           </div>
-          {mods.length ? mods.map((mod) => (
-            <div className="installed-mod" key={mod.filename}>
-              <div className="installed-mod-icon"><Package size={14} /></div>
-              <div className="installed-mod-copy">
-                <span>{mod.filename}</span>
-                <small className={mod.enabled ? "installed-mod-status is-active" : "installed-mod-status"}>
-                  <span aria-hidden="true" />{mod.enabled ? "Activo" : "Desactivado"}
-                </small>
+
+          {projectType === "resourcepack" ? (
+            <section className="account-card installed-mods installed-resourcepacks" aria-label="Resource packs instalados">
+              <div className="section-heading">
+                <div className="heading-icon"><ImageIcon size={17} /></div>
+                <div><h3>Resource packs</h3><p>{`${resourcePacks.length} instalado(s) · solo esta instancia`}</p></div>
+                <button className="catalog-open-button" type="button" onClick={() => setCatalogOpen(true)} disabled={catalogOpen || busy || installing}>
+                  <Plus size={14} /> Buscar en Modrinth
+                </button>
               </div>
-              <button className="installed-mod-action" type="button" disabled={busy} onClick={() => void toggleMod(mod)} aria-label={`${mod.enabled ? "Desactivar" : "Activar"} ${mod.filename}`}>
-                <Power size={14} /> {mod.enabled ? "Desactivar" : "Activar"}
-              </button>
-              <button className="installed-mod-remove" type="button" disabled={busy} onClick={() => setPendingModRemoval(mod.filename)} aria-label={`Quitar ${mod.filename}`}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          )) : (
-            <div className="mods-empty-state">
-              <div className="mods-empty-icon"><Package size={22} /></div>
-              <strong>{instance.loader ? "Aún no hay mods instalados" : "Esta instancia todavía no tiene loader"}</strong>
-              <span>{instance.loader ? "Añade contenido compatible con esta versión y loader." : "Elige Fabric, Forge, NeoForge o Quilt para poder añadir mods."}</span>
-              {instance.loader
-                ? <button className="secondary-button" type="button" onClick={() => setCatalogOpen(true)} disabled={busy || installing}><Plus size={14} /> Añadir mods</button>
-                : <button className="secondary-button" type="button" onClick={() => { setSettingsSection("loader"); setDetailTab("settings"); }}><Package size={14} /> Elegir un loader</button>}
-            </div>
+              {resourcePacks.length ? resourcePacks.map((pack) => (
+                <div className="installed-content-item" key={pack.filename}>
+                  <div className="installed-mod-icon resourcepack-icon"><ImageIcon size={16} /></div>
+                  <div className="installed-mod-copy">
+                    <span title={pack.filename}>{pack.filename}</span>
+                    <small>Se activa desde las opciones de Minecraft</small>
+                  </div>
+                  <button className="installed-mod-remove" type="button" disabled={busy}
+                    onClick={() => setPendingResourcePackRemoval(pack.filename)} aria-label={`Quitar ${pack.filename}`}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              )) : (
+                <div className="mods-empty-state">
+                  <div className="mods-empty-icon"><ImageIcon size={22} /></div>
+                  <strong>Aún no hay resource packs</strong>
+                  <span>Busca paquetes compatibles en Modrinth y agrégalos a esta instancia.</span>
+                  <button className="secondary-button" type="button" onClick={() => setCatalogOpen(true)} disabled={busy || installing}>
+                    <Plus size={14} /> Explorar resource packs
+                  </button>
+                </div>
+              )}
+            </section>
+          ) : (
+            <section className="account-card installed-mods" aria-label="Mods instalados">
+              <div className="section-heading">
+                <div className="heading-icon"><Package size={17} /></div>
+                <div><h3>Mods de la instancia</h3><p>{`${mods.length} archivo(s) · carpeta aislada`}</p></div>
+                {instance.loader
+                  ? <button className="catalog-open-button" type="button" onClick={() => setCatalogOpen(true)} disabled={catalogOpen || busy || installing}>
+                    <Plus size={14} /> Añadir mods
+                  </button>
+                  : <button className="catalog-open-button" type="button" onClick={() => { setSettingsSection("loader"); setDetailTab("settings"); }}>
+                    <Package size={14} /> Elegir un loader
+                  </button>}
+                <button className="quiet-button" type="button" disabled={!mods.length || busy || installing} onClick={() => void updateMods()}>
+                  <RefreshCw size={14} /> Actualizar
+                </button>
+              </div>
+              {mods.length ? mods.map((mod) => (
+                <div className="installed-mod" key={mod.filename}>
+                  {mod.iconUrl
+                    ? <img className="installed-mod-icon" src={mod.iconUrl} alt="" loading="lazy" />
+                    : <div className="installed-mod-icon"><Package size={15} /></div>}
+                  <div className="installed-mod-copy">
+                    <span title={mod.filename}>{mod.filename}</span>
+                    <small className={mod.enabled ? "installed-mod-status is-active" : "installed-mod-status"}>
+                      <span aria-hidden="true" />{mod.enabled ? "Activo" : "Desactivado"}
+                    </small>
+                  </div>
+                  <button className="installed-mod-toggle" type="button" role="switch" aria-checked={mod.enabled}
+                    disabled={busy} onClick={() => void toggleMod(mod)}
+                    aria-label={`${mod.enabled ? "Desactivar" : "Activar"} ${mod.filename}`} title={mod.enabled ? "Desactivar mod" : "Activar mod"}>
+                    <span aria-hidden="true" />
+                  </button>
+                  <button className="installed-mod-remove" type="button" disabled={busy} onClick={() => setPendingModRemoval(mod.filename)} aria-label={`Quitar ${mod.filename}`}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              )) : (
+                <div className="mods-empty-state">
+                  <div className="mods-empty-icon"><Package size={22} /></div>
+                  <strong>{instance.loader ? "Aún no hay mods instalados" : "Esta instancia todavía no tiene loader"}</strong>
+                  <span>{instance.loader ? "Añade contenido compatible con esta versión y loader." : "Elige Fabric, Forge, NeoForge o Quilt para poder añadir mods."}</span>
+                  {instance.loader
+                    ? <button className="secondary-button" type="button" onClick={() => setCatalogOpen(true)} disabled={busy || installing}><Plus size={14} /> Añadir mods</button>
+                    : <button className="secondary-button" type="button" onClick={() => { setSettingsSection("loader"); setDetailTab("settings"); }}><Package size={14} /> Elegir un loader</button>}
+                </div>
+              )}
+            </section>
           )}
-        </section>
         </div>
 
       {catalogOpen && <section className="account-card mod-catalog" aria-label="Buscar mods">
         <div className="section-heading">
-          <div className="heading-icon"><Search size={17} /></div>
-          <div><h3>Explorar mods y modpacks</h3><p>Resultados filtrados para {instance.versionId} · {loader === "vanilla" ? "sin loader" : loader}</p></div>
+          <div className="heading-icon">{projectType === "resourcepack" ? <ImageIcon size={17} /> : <Search size={17} />}</div>
+          <div><h3>{projectType === "resourcepack" ? "Explorar resource packs" : projectType === "modpack" ? "Explorar modpacks" : "Explorar mods"}</h3>
+            <p>Resultados para Minecraft {instance.versionId}{projectType === "resourcepack" ? " · Modrinth" : ` · ${loader === "vanilla" ? "sin loader" : loader}`}</p></div>
           <button className="catalog-close-button" type="button" onClick={closeCatalog} aria-label="Cerrar catálogo" title="Cerrar catálogo">
             <X size={16} />
           </button>
         </div>
         <form className="mod-search-form" onSubmit={(event) => void search(event)}>
-          <label className="sr-only" htmlFor="mod-query">Nombre del mod</label>
+          <label className="sr-only" htmlFor="mod-query">Buscar contenido de Minecraft</label>
           <div className="catalog-search-field">
             <Search size={16} aria-hidden="true" />
             <input id="mod-query" name="catalog-query" type="search" autoComplete="off" spellCheck={false}
-              value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar mods o modpacks…"
+            value={query} onChange={(event) => setQuery(event.target.value)}
+            placeholder={`Buscar ${projectType === "resourcepack" ? "resource packs" : projectType === "modpack" ? "modpacks" : "mods"}…`}
               maxLength={120} disabled={installing} />
           </div>
-          <select className="catalog-search-select" aria-label="Catálogo de mods" value={source} onChange={(event) => setSource(event.target.value as "modrinth" | "curseforge")} disabled={busy || installing}>
+          <select className="catalog-search-select" aria-label="Catálogo de contenido" value={source} onChange={(event) => setSource(event.target.value as "modrinth" | "curseforge")} disabled={busy || installing || projectType === "resourcepack"}>
             <option value="modrinth">Modrinth</option>
-            <option value="curseforge">CurseForge</option>
+          <option value="curseforge" disabled={projectType === "resourcepack"}>CurseForge</option>
           </select>
-          <select className="catalog-search-select" aria-label="Tipo de contenido" value={projectType} onChange={(event) => setProjectType(event.target.value as "mod" | "modpack")} disabled={busy || installing}>
+          <select className="catalog-search-select" aria-label="Tipo de contenido" value={projectType} onChange={(event) => setProjectType(event.target.value as CatalogProjectType)} disabled={busy || installing}>
             <option value="mod">Mods</option>
             <option value="modpack">Modpacks</option>
+          <option value="resourcepack">Resource packs</option>
           </select>
           <button className="catalog-search-button" type="submit" disabled={busy || installing || query.trim().length === 1}>
             {busy ? <span className="spinner" /> : <Search size={16} />} <span>{busy ? "Buscando…" : "Buscar"}</span>
@@ -4689,12 +4858,12 @@ function ModsView({
                 <button
                   className={installedProjectIds.has(result.projectId) ? "mod-install-button is-installed" : "mod-install-button"}
                   type="button"
-                  disabled={busy || installing || loader === "vanilla" || installedProjectIds.has(result.projectId)}
-                  title={loader === "vanilla" ? "Se necesita un loader para instalar mods" : installedProjectIds.has(result.projectId) ? "Ya está en esta instancia" : "Instalar en esta instancia"}
+                  disabled={busy || installing || (projectType === "mod" && loader === "vanilla") || installedProjectIds.has(result.projectId)}
+                  title={projectType === "mod" && loader === "vanilla" ? "Se necesita un loader para instalar mods" : installedProjectIds.has(result.projectId) ? "Ya está en esta instancia" : "Instalar en esta instancia"}
                   onClick={() => void install(result.projectId)}
                 >
                   {installedProjectIds.has(result.projectId) ? <Check size={14} /> : <Plus size={14} />}
-                  {installedProjectIds.has(result.projectId) ? "Instalado" : projectType === "mod" ? "Instalar" : "Importar"}
+                  {installedProjectIds.has(result.projectId) ? "Instalado" : projectType === "modpack" ? "Importar" : projectType === "resourcepack" ? "Añadir" : "Instalar"}
                 </button>
               </article>
             ))}
@@ -4712,9 +4881,9 @@ function ModsView({
           if (event.target === event.currentTarget && !busy) setPendingModVersion(null);
         }}>
           <section className="confirm-dialog catalog-target-dialog" role="dialog" aria-modal="true" aria-labelledby="instance-mod-version-title">
-            <div className="catalog-target-icon"><Package size={17} /></div>
-            <h2 id="instance-mod-version-title">Elige la versión del mod</h2>
-            <p>{pendingModVersion.title} · compatible con Minecraft {instance.versionId} y {loader}.</p>
+            <div className="catalog-target-icon">{projectType === "resourcepack" ? <ImageIcon size={17} /> : <Package size={17} />}</div>
+            <h2 id="instance-mod-version-title">Elige la versión del {projectType === "resourcepack" ? "resource pack" : "mod"}</h2>
+            <p>{pendingModVersion.title} · compatible con Minecraft {instance.versionId}{projectType === "resourcepack" ? "" : ` y ${loader}`}.</p>
             <label className="catalog-version-picker">
               <span>Versión para instalar</span>
               <select value={selectedModVersion} onChange={(event) => setSelectedModVersion(event.target.value)} disabled={loadingModVersions || busy || !availableModVersions.length}>
@@ -4747,6 +4916,15 @@ function ModsView({
         error={error}
         onCancel={() => setPendingModRemoval(null)}
         onConfirm={() => pendingModRemoval ? remove(pendingModRemoval) : Promise.resolve()}
+      />
+      <ConfirmDialog
+        open={pendingResourcePackRemoval !== null}
+        title="Quitar resource pack"
+        message={pendingResourcePackRemoval ? `Se quitará “${pendingResourcePackRemoval}” de ${instance.name}.` : ""}
+        confirmLabel="Quitar resource pack"
+        error={error}
+        onCancel={() => setPendingResourcePackRemoval(null)}
+        onConfirm={() => pendingResourcePackRemoval ? removeResourcePack(pendingResourcePackRemoval) : Promise.resolve()}
       />
       <ConfirmDialog
         open={pendingInstanceDelete}
@@ -5474,6 +5652,8 @@ function InstancesView({
                   key={instance.id}
                   onContextMenu={(event) => openCardMenu(event, instance)}
                 >
+                  <button className="instance-card-open" type="button" onClick={() => onSelect(instance)}
+                    aria-label={`Abrir instancia ${instance.name}`} />
                   <div className={`instance-world-art cover-${instance.coverId}`} style={instanceCoverStyle(instance)} aria-hidden="true">
                     <div className="world-art-grid" />
                     <div className="world-art-sun" />
@@ -5482,9 +5662,7 @@ function InstancesView({
                     {selected && <span className="instance-last-badge">RECIENTE</span>}
                   </div>
                   <div className="instance-card-content">
-                    <button className="instance-card-name" type="button" onClick={() => onSelect(instance)}>
-                      <h2>{instance.name}</h2>
-                    </button>
+                    <h2 className="instance-card-name">{instance.name}</h2>
                     <span className="instance-card-version">
                       {instance.versionId} · {(instance.loader ?? "vanilla").toUpperCase()}
                     </span>

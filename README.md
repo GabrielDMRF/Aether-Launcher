@@ -22,11 +22,14 @@ La primera descarga puede tardar y ocupar varios gigabytes. Se necesita una vers
 Cada instancia mantiene su propia configuración y carpeta de juego. Esto permite separar mundos, mods, capturas y ajustes entre partidas. Crear una instancia no altera las otras. Al clonar se copia la configuración, no los mundos.
 
 - **Instancias:** crea, clona, edita o elimina tus partidas.
-- **Explorar:** busca mods y modpacks compatibles con la versión y el loader seleccionados.
-- **Mods:** también puedes abrir el catálogo desde el detalle de una instancia.
+- **Explorar:** busca mods, modpacks y resource packs de Modrinth para una instancia. Los mods y modpacks requieren un loader compatible; los resource packs no.
+- **Mods y resource packs:** administra el contenido instalado desde el detalle de la instancia. Los resource packs se guardan por separado y se activan dentro de Minecraft, en **Opciones > Paquetes de recursos**.
+- **Logs:** abre el detalle de una instancia y selecciona **Logs** para ver la salida de Minecraft; desde **Jugar** puedes ir directamente a esa sección.
 - **Noticias y capturas:** consulta noticias de Minecraft Java y capturas de tus instancias.
 
 Para instalar mods, la instancia normalmente necesita un loader compatible. Modrinth está disponible desde el catálogo. La búsqueda de CurseForge depende de que el servicio esté configurado para esa instalación; si no está disponible, prueba Modrinth.
+
+Los datapacks todavía no se administran desde Aether: Minecraft los instala por mundo, así que requieren elegir el mundo de destino.
 
 ## Perfil y skins
 

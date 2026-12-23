@@ -41,6 +41,13 @@ pub struct ModSearchResult {
 pub struct InstalledMod {
     pub filename: String,
     pub enabled: bool,
+    pub icon_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledResourcePack {
+    pub filename: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -98,6 +105,8 @@ struct ManagedMod {
     project_id: String,
     minecraft_version: String,
     loader: Option<String>,
+    #[serde(default)]
+    icon_url: Option<String>,
     files: Vec<String>,
 }
 
@@ -428,8 +437,11 @@ pub async fn search_mods(
     project_type: &str,
 ) -> Result<Vec<ModSearchResult>, String> {
     validate_version(minecraft_version)?;
-    if !matches!(project_type, "mod" | "modpack") {
+    if !matches!(project_type, "mod" | "modpack" | "resourcepack") {
         return Err("El tipo de contenido seleccionado no es válido.".into());
+    }
+    if source == "curseforge" && project_type == "resourcepack" {
+        return Err("Los resource packs solo están disponibles en Modrinth.".into());
     }
     let query = validate_search_query(query)?;
     let client = http_client()?;
@@ -540,8 +552,15 @@ pub async fn list_mod_versions(
     project_id: &str,
     minecraft_version: &str,
     loader: Option<&str>,
+    project_type: &str,
 ) -> Result<Vec<ModVersion>, String> {
     validate_version(minecraft_version)?;
+    if !matches!(project_type, "mod" | "resourcepack") {
+        return Err("El tipo de contenido no admite selección de versiones.".into());
+    }
+    if project_type == "resourcepack" && source != "modrinth" {
+        return Err("Los resource packs solo están disponibles en Modrinth.".into());
+    }
     let client = http_client()?;
     match source {
         "modrinth" => {
@@ -562,7 +581,13 @@ pub async fn list_mod_versions(
                 .map_err(|error| format!("La lista de versiones del mod no es válida: {error}"))?;
             let mut compatible = versions
                 .into_iter()
-                .filter(|version| modrinth_version_matches(version, loader, None))
+                .filter(|version| {
+                    if project_type == "resourcepack" {
+                        modrinth_resource_pack_version_matches(version, None)
+                    } else {
+                        modrinth_version_matches(version, loader, None)
+                    }
+                })
                 .map(|version| ModVersion {
                     version_id: version.id,
                     version: version.version_number,
@@ -621,6 +646,7 @@ pub async fn install_mod(
     minecraft_version: &str,
     loader: Option<&str>,
     selected_version_id: Option<&str>,
+    icon_url: Option<&str>,
 ) -> Result<String, String> {
     validate_version(minecraft_version)?;
     let _operation_guard = MOD_OPERATION_LOCK.lock().await;
@@ -678,10 +704,75 @@ pub async fn install_mod(
         project_id: project_id.to_owned(),
         minecraft_version: minecraft_version.to_owned(),
         loader: loader.map(str::to_owned),
+        icon_url: icon_url.map(str::to_owned),
         files,
     });
     save_managed_mods(&game_directory, &managed).await?;
     Ok(format!("Se instalaron {installed} archivo(s) de mod."))
+}
+
+pub async fn install_resource_pack(
+    app: &tauri::AppHandle,
+    instance_id: &str,
+    project_id: &str,
+    minecraft_version: &str,
+    selected_version_id: &str,
+) -> Result<String, String> {
+    validate_version(minecraft_version)?;
+    validate_project_id(project_id)?;
+    let _operation_guard = MOD_OPERATION_LOCK.lock().await;
+    let game_directory = PathBuf::from(instances::get(app, instance_id)?.game_directory);
+    let directory = game_directory.join("resourcepacks");
+    fs::create_dir_all(&directory)
+        .await
+        .map_err(|error| format!("No se pudo crear la carpeta de resource packs: {error}"))?;
+
+    let client = http_client()?;
+    let versions: Vec<ModrinthVersion> = client
+        .get(format!("{MODRINTH_API}/project/{project_id}/version"))
+        .query(&[("game_versions", format!(r#"["{minecraft_version}"]"#))])
+        .send()
+        .await
+        .map_err(|error| {
+            format!("No se pudieron consultar las versiones del resource pack: {error}")
+        })?
+        .error_for_status()
+        .map_err(|error| format!("Modrinth rechazó las versiones del resource pack: {error}"))?
+        .json()
+        .await
+        .map_err(|error| {
+            format!("La lista de versiones del resource pack no es válida: {error}")
+        })?;
+    let version = versions
+        .into_iter()
+        .find(|version| modrinth_resource_pack_version_matches(version, Some(selected_version_id)))
+        .ok_or_else(|| {
+            format!("No hay una versión compatible del resource pack para Minecraft {minecraft_version}.")
+        })?;
+    let file = version
+        .files
+        .into_iter()
+        .find(|file| file.primary && file.filename.to_ascii_lowercase().ends_with(".zip"))
+        .ok_or_else(|| "El resource pack no contiene un archivo ZIP principal.".to_owned())?;
+    let expected_sha1 = file
+        .hashes
+        .as_ref()
+        .and_then(|hashes| hashes.sha1.as_deref());
+    let filename = file.filename.clone();
+    download_catalog_file(
+        &client,
+        &directory,
+        &file.url,
+        &file.filename,
+        file.size,
+        expected_sha1,
+        false,
+        ".zip",
+    )
+    .await?;
+    Ok(format!(
+        "Resource pack instalado: {filename}. Actívalo desde las opciones de Minecraft."
+    ))
 }
 
 pub async fn update_installed_mods(
@@ -1174,7 +1265,9 @@ pub async fn list_installed_mods(
     app: &tauri::AppHandle,
     instance_id: &str,
 ) -> Result<Vec<InstalledMod>, String> {
-    let directory = PathBuf::from(instances::get(app, instance_id)?.game_directory).join("mods");
+    let game_directory = PathBuf::from(instances::get(app, instance_id)?.game_directory);
+    let directory = game_directory.join("mods");
+    let managed = load_managed_mods(&game_directory).await?;
     let mut files = match fs::read_dir(&directory).await {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -1193,13 +1286,73 @@ pub async fn list_installed_mods(
             .is_file()
         {
             let actual_name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(installed_mod) = installed_mod_from_filename(&actual_name) {
+            if let Some(mut installed_mod) = installed_mod_from_filename(&actual_name) {
+                installed_mod.icon_url = managed
+                    .iter()
+                    .find(|entry| {
+                        entry
+                            .files
+                            .iter()
+                            .any(|file| file == &installed_mod.filename)
+                    })
+                    .and_then(|entry| entry.icon_url.clone());
                 names.push(installed_mod);
             }
         }
     }
     names.sort_by(|left, right| left.filename.cmp(&right.filename));
     Ok(names)
+}
+
+pub async fn list_installed_resource_packs(
+    app: &tauri::AppHandle,
+    instance_id: &str,
+) -> Result<Vec<InstalledResourcePack>, String> {
+    let directory =
+        PathBuf::from(instances::get(app, instance_id)?.game_directory).join("resourcepacks");
+    let mut files = match fs::read_dir(&directory).await {
+        Ok(files) => files,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => {
+            return Err(format!(
+                "No se pudo leer la carpeta de resource packs: {error}"
+            ))
+        }
+    };
+    let mut packs = Vec::new();
+    while let Some(entry) = files
+        .next_entry()
+        .await
+        .map_err(|error| format!("No se pudieron enumerar los resource packs: {error}"))?
+    {
+        if entry
+            .file_type()
+            .await
+            .map_err(|error| format!("No se pudo revisar un resource pack: {error}"))?
+            .is_file()
+        {
+            let filename = entry.file_name().to_string_lossy().into_owned();
+            if validate_resource_pack_filename(&filename).is_ok() {
+                packs.push(InstalledResourcePack { filename });
+            }
+        }
+    }
+    packs.sort_by(|left, right| left.filename.cmp(&right.filename));
+    Ok(packs)
+}
+
+pub async fn remove_resource_pack(
+    app: &tauri::AppHandle,
+    instance_id: &str,
+    filename: &str,
+) -> Result<(), String> {
+    validate_resource_pack_filename(filename)?;
+    let _operation_guard = MOD_OPERATION_LOCK.lock().await;
+    let directory =
+        PathBuf::from(instances::get(app, instance_id)?.game_directory).join("resourcepacks");
+    fs::remove_file(directory.join(filename))
+        .await
+        .map_err(|error| format!("No se pudo quitar el resource pack {filename}: {error}"))
 }
 
 pub async fn set_mod_enabled(
@@ -1268,12 +1421,14 @@ fn installed_mod_from_filename(actual_name: &str) -> Option<InstalledMod> {
         return Some(InstalledMod {
             filename: filename.to_owned(),
             enabled: false,
+            icon_url: None,
         });
     }
     if lowercase.ends_with(".jar") {
         return Some(InstalledMod {
             filename: actual_name.to_owned(),
             enabled: true,
+            icon_url: None,
         });
     }
     None
@@ -1435,25 +1590,21 @@ async fn write_pack_file(root: &Path, relative_path: &Path, bytes: &[u8]) -> Res
     let destination = root.join(relative_path);
     let parent = destination
         .parent()
-        .ok_or_else(|| "No se pudo resolver el directorio de un archivo del modpack.".to_owned())?;
+        .ok_or_else(|| "No se pudo resolver el directorio del archivo.".to_owned())?;
     fs::create_dir_all(parent)
         .await
-        .map_err(|error| format!("No se pudo crear una carpeta del modpack: {error}"))?;
+        .map_err(|error| format!("No se pudo crear la carpeta de destino: {error}"))?;
     match fs::read(&destination).await {
         Ok(existing) if sha1_bytes(&existing) == sha1_bytes(bytes) => return Ok(()),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "No se pudo revisar un archivo existente del modpack: {error}"
-            ))
-        }
+        Err(error) => return Err(format!("No se pudo revisar el archivo existente: {error}")),
     }
     let temporary = destination.with_extension("aether-part");
     let backup = destination.with_extension(format!("aether-backup-{}", std::process::id()));
     fs::write(&temporary, bytes)
         .await
-        .map_err(|error| format!("No se pudo escribir un archivo del modpack: {error}"))?;
+        .map_err(|error| format!("No se pudo escribir el archivo: {error}"))?;
     let had_previous = match fs::rename(&destination, &backup).await {
         Ok(()) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -1469,14 +1620,12 @@ async fn write_pack_file(root: &Path, relative_path: &Path, bytes: &[u8]) -> Res
             let _ = fs::rename(&backup, &destination).await;
         }
         let _ = fs::remove_file(&temporary).await;
-        return Err(format!(
-            "No se pudo finalizar un archivo del modpack: {error}"
-        ));
+        return Err(format!("No se pudo finalizar el archivo: {error}"));
     }
     if had_previous {
         fs::remove_file(&backup)
             .await
-            .map_err(|error| format!("No se pudo limpiar el respaldo del modpack: {error}"))?;
+            .map_err(|error| format!("No se pudo limpiar el respaldo del archivo: {error}"))?;
     }
     Ok(())
 }
@@ -1770,32 +1919,55 @@ async fn download_mod_file(
     expected_sha1: Option<&str>,
     replace_existing: bool,
 ) -> Result<(), String> {
-    validate_filename(filename)?;
-    let parsed = Url::parse(url).map_err(|error| format!("URL de mod no válida: {error}"))?;
+    download_catalog_file(
+        client,
+        mods_directory,
+        url,
+        filename,
+        expected_size,
+        expected_sha1,
+        replace_existing,
+        ".jar",
+    )
+    .await
+}
+
+async fn download_catalog_file(
+    client: &Client,
+    target_directory: &Path,
+    url: &str,
+    filename: &str,
+    expected_size: Option<u64>,
+    expected_sha1: Option<&str>,
+    replace_existing: bool,
+    expected_extension: &str,
+) -> Result<(), String> {
+    validate_catalog_filename(filename, expected_extension)?;
+    let parsed = Url::parse(url).map_err(|error| format!("URL de descarga no válida: {error}"))?;
     if parsed.scheme() != "https" {
-        return Err("Se rechazó un enlace de descarga de mod no seguro.".into());
+        return Err("Se rechazó un enlace de descarga no seguro.".into());
     }
     let response = client
         .get(parsed)
         .send()
         .await
-        .map_err(|error| format!("Falló la descarga del mod: {error}"))?
+        .map_err(|error| format!("Falló la descarga del archivo: {error}"))?
         .error_for_status()
-        .map_err(|error| format!("El servidor rechazó la descarga del mod: {error}"))?;
+        .map_err(|error| format!("El servidor rechazó la descarga del archivo: {error}"))?;
     if response.url().scheme() != "https" {
-        return Err("Se rechazó una redirección no segura al descargar el mod.".into());
+        return Err("Se rechazó una redirección no segura al descargar el archivo.".into());
     }
     if let Some(length) = response.content_length() {
         if length > MAX_MOD_BYTES {
-            return Err("El archivo de mod supera el límite de 512 MB.".into());
+            return Err("El archivo supera el límite de 512 MB.".into());
         }
     }
     let mut stream = response.bytes_stream();
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|error| format!("No se pudo leer el archivo de mod: {error}"))?;
+        let chunk = chunk.map_err(|error| format!("No se pudo leer el archivo: {error}"))?;
         if bytes.len() as u64 + chunk.len() as u64 > MAX_MOD_BYTES {
-            return Err("El archivo de mod supera el límite de 512 MB.".into());
+            return Err("El archivo supera el límite de 512 MB.".into());
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -1805,7 +1977,7 @@ async fn download_mod_file(
     if let Some(expected) = expected_sha1 {
         verify_sha1(&bytes, expected).map_err(|error| format!("{error} ({filename})."))?;
     }
-    let destination = mods_directory.join(filename);
+    let destination = target_directory.join(filename);
     if !replace_existing {
         match fs::read(&destination).await {
             Ok(existing) if sha1_bytes(&existing) == sha1_bytes(&bytes) => return Ok(()),
@@ -1822,7 +1994,7 @@ async fn download_mod_file(
             }
         }
     }
-    write_pack_file(mods_directory, Path::new(filename), &bytes).await
+    write_pack_file(target_directory, Path::new(filename), &bytes).await
 }
 
 fn version_matches_loader(version: &ModrinthVersion, loader: &str) -> bool {
@@ -1840,6 +2012,17 @@ fn modrinth_version_matches(
         .any(|file| file.primary && file.filename.to_ascii_lowercase().ends_with(".jar"))
         && loader.map_or(true, |expected| version_matches_loader(version, expected))
         && selected_version_id.map_or(true, |expected| version.id == expected)
+}
+
+fn modrinth_resource_pack_version_matches(
+    version: &ModrinthVersion,
+    selected_version_id: Option<&str>,
+) -> bool {
+    version.files.iter().any(|file| {
+        file.primary
+            && file.filename.to_ascii_lowercase().ends_with(".zip")
+            && file.size.map_or(true, |size| size <= MAX_MOD_BYTES)
+    }) && selected_version_id.map_or(true, |expected| version.id == expected)
 }
 
 fn curseforge_file_matches(file: &CurseForgeFile, selected_file_id: Option<u64>) -> bool {
@@ -1919,6 +2102,14 @@ fn sha1_bytes(bytes: &[u8]) -> String {
 }
 
 fn validate_filename(filename: &str) -> Result<(), String> {
+    validate_catalog_filename(filename, ".jar")
+}
+
+fn validate_resource_pack_filename(filename: &str) -> Result<(), String> {
+    validate_catalog_filename(filename, ".zip")
+}
+
+fn validate_catalog_filename(filename: &str, extension: &str) -> Result<(), String> {
     if filename.is_empty()
         || filename.len() > 180
         || filename
@@ -1926,7 +2117,7 @@ fn validate_filename(filename: &str) -> Result<(), String> {
             .any(|character| matches!(character, '/' | '\\' | ':'))
         || filename == "."
         || filename == ".."
-        || !filename.to_ascii_lowercase().ends_with(".jar")
+        || !filename.to_ascii_lowercase().ends_with(extension)
     {
         return Err("El catálogo proporcionó un nombre de archivo no válido.".into());
     }
@@ -1941,7 +2132,7 @@ fn verify_sha1(bytes: &[u8], expected: &str) -> Result<(), String> {
     if actual.eq_ignore_ascii_case(expected) {
         Ok(())
     } else {
-        Err("La verificación SHA-1 del mod falló.".into())
+        Err("La verificación SHA-1 del archivo falló.".into())
     }
 }
 
@@ -1995,8 +2186,9 @@ fn compare_dotted_versions(left: &str, right: &str) -> std::cmp::Ordering {
 mod tests {
     use super::{
         curseforge_file_matches, installed_mod_from_filename, matches_neoforge_version,
-        modrinth_version_matches, neoforge_prefix, resolve_curseforge_api_key, validate_filename,
-        validate_java_news_content_path, validate_pack_path, validate_project_id,
+        modrinth_resource_pack_version_matches, modrinth_version_matches, neoforge_prefix,
+        resolve_curseforge_api_key, validate_filename, validate_java_news_content_path,
+        validate_pack_path, validate_project_id, validate_resource_pack_filename,
         validate_search_query, verify_sha1, xml_values, CurseForgeFile, ModrinthFile,
         ModrinthVersion,
     };
@@ -2043,6 +2235,35 @@ mod tests {
             Some("fabric"),
             Some("another-id")
         ));
+    }
+
+    #[test]
+    fn resource_pack_versions_require_primary_zip_and_selected_version() {
+        let version = ModrinthVersion {
+            id: "selected-resource-pack".into(),
+            version_number: "1.2.3".into(),
+            date_published: "2026-01-01T00:00:00Z".into(),
+            files: vec![ModrinthFile {
+                url: "https://example.invalid/pack.zip".into(),
+                filename: "pack.zip".into(),
+                primary: true,
+                size: Some(256),
+                hashes: None,
+            }],
+            dependencies: None,
+            loaders: Vec::new(),
+        };
+        assert!(modrinth_resource_pack_version_matches(
+            &version,
+            Some("selected-resource-pack")
+        ));
+        assert!(!modrinth_resource_pack_version_matches(
+            &version,
+            Some("another-version")
+        ));
+        assert!(validate_resource_pack_filename("resource-pack.zip").is_ok());
+        assert!(validate_resource_pack_filename("../outside.zip").is_err());
+        assert!(validate_resource_pack_filename("not-a-pack.jar").is_err());
     }
 
     #[test]
